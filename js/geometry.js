@@ -18,6 +18,7 @@
   P.TRACK_TYPES = TRACK;
   P.isTrack = t => TRACK.indexOf(t) >= 0;
   P.label = id => { const m = P.PIECES.find(p => p.id === id); return m ? m.label : id; };
+  P.pieceLabel = p => p.type === 'diag' ? (p.long ? 'Diagonal (long)' : 'Diagonal (short)') : P.label(p.type);
 
   // ---------- Track shapes in local coordinates (x forward, y up, z to the right) ----------
   function localShape(p) {
@@ -33,16 +34,18 @@
         break;
       }
       case 'sharp': case 'wide': {
-        const R = p.type === 'sharp' ? S.sharpRadius : S.wideRadius, n = 12;
+        const R = p.type === 'sharp' ? S.sharpRadius : S.wideRadius;
+        const turn = Math.max(S.turnMin, Math.min(S.turnMax, Number(p.turn) || S.turnDefault));
+        const A = turn * Math.PI / 180, n = Math.max(8, Math.round(turn / 6));
         for (let i = 0; i <= n; i++) {
-          const a = Math.PI / 2 * i / n;
-          add(m, R * Math.sin(a), -drop * i / n, f * R * (1 - Math.cos(a)));
+          const a = A * i / n, t = i / n;
+          add(m, R * Math.sin(a), -drop * t, f * R * (1 - Math.cos(a)));
         }
-        out.end = { p: [R, -drop, f * R], dyaw: f * 90 };
+        out.end = { p: [R * Math.sin(A), -drop, f * R * (1 - Math.cos(A))], dyaw: f * turn };
         break;
       }
       case 'loop': {
-        const r = S.loopRadius, lead = S.loopLead, off = S.loopOffset * f, n = 28;
+        const r = S.loopRadius, lead = S.loopLead, off = S.loopOffset * f, n = 48;
         add(m, 0, 0, 0, [0, 1, 0]);
         add(m, lead / 2, 0, 0, [0, 1, 0]);
         for (let i = 0; i <= n; i++) {
@@ -56,14 +59,21 @@
         break;
       }
       case 'funnel': {
-        const rt = S.funnelTopRadius, rb = S.funnelBottomRadius, d = S.funnelDepth, cx = rt, outL = S.funnelOut;
-        out.cone = { cx, r0: rt, r1: rb, y0: 0, y1: -d };
-        add(m, 0, 0, 0); add(m, cx, 0, 0); add(m, cx, -d, 0); add(m, outL, -d, 0);
+        const Rr = S.funnelRimRadius, rh = S.funnelHoleRadius, d = S.funnelDepth, E = S.funnelEntry, X = S.funnelExit, turns = S.funnelTurns;
+        const xc = E, zc = Rr, N = 64, beta = Math.atan2(d, Rr - rh);
+        out.cone = { cx: xc, cz: f * zc, r0: Rr, r1: rh, y0: 0, y1: -d };
+        add(m, 0, 0, 0); add(m, xc, 0, 0);
+        for (let i = 1; i <= N; i++) {
+          const t = i / N, rho = Rr + (rh - Rr) * t, al = -Math.PI / 2 + 2 * Math.PI * turns * t;
+          add(m, xc + rho * Math.cos(al), -d * t, f * (zc + rho * Math.sin(al)),
+              [-Math.sin(beta) * Math.cos(al), Math.cos(beta), -Math.sin(beta) * f * Math.sin(al)]);
+        }
+        add(m, xc, -d, f * zc); add(m, xc + X, -d, f * zc);
         out.ribbons = [
-          [{ p: [0, 0, 0], u: null }, { p: [0.6, 0, 0], u: null }],
-          [{ p: [cx, -d, 0], u: null }, { p: [outL, -d, 0], u: null }]
+          [{ p: [0, 0, 0], u: null }, { p: [xc, 0, 0], u: null }],
+          [{ p: [xc, -d, f * zc], u: null }, { p: [xc + X, -d, f * zc], u: null }]
         ];
-        out.end = { p: [outL, -d, 0], dyaw: 0 };
+        out.end = { p: [xc + X, -d, f * zc], dyaw: 0 };
         out.rigid = true;
         break;
       }
@@ -73,8 +83,8 @@
         const br = [];
         for (let i = 0; i <= 5; i++) {
           const t = i / 5;
-          if (p.type === 'merge') br.push({ p: [3 * t, -drop * 0.5 * t, f * 2.8 * (1 - t)], u: null });
-          else br.push({ p: [3 + 3 * t, -drop * (0.5 + 0.5 * t), f * 2.8 * t], u: null });
+          if (p.type === 'merge') br.push({ p: [4 * t, -drop * 0.4 * t, f * 2.2 * (1 - t)], u: null });
+          else br.push({ p: [L - 4 + 4 * t, -drop * (0.6 + 0.4 * t), f * 2.2 * t], u: null });
         }
         out.ribbons = [m, br];
         out.end = { p: [L, -drop, 0], dyaw: 0 };
@@ -110,34 +120,38 @@
     const ribbons = (sh.ribbons || [sh.main]).map(l => l === sh.main ? main : finish(l, false));
     let cone = null;
     if (sh.cone) {
-      const N = 18, top = [], bot = [], k = sh.cone;
+      const N = 28, top = [], bot = [], k = sh.cone;
       for (let i = 0; i < N; i++) {
         const a = 2 * Math.PI * i / N;
-        top.push(tp([k.cx + k.r0 * Math.cos(a), k.y0, k.r0 * Math.sin(a)]));
-        bot.push(tp([k.cx + k.r1 * Math.cos(a), k.y1, k.r1 * Math.sin(a)]));
+        top.push(tp([k.cx + k.r0 * Math.cos(a), k.y0, k.cz + k.r0 * Math.sin(a)]));
+        bot.push(tp([k.cx + k.r1 * Math.cos(a), k.y1, k.cz + k.r1 * Math.sin(a)]));
       }
       cone = { top, bot };
     }
     const e = tp(sh.end.p);
-    let eyaw = (start.yaw + sh.end.dyaw) % 360;
     return {
       start: { x: start.x, y: start.y, z: start.z, yaw: start.yaw },
-      end: { x: e[0], y: e[1], z: e[2], yaw: eyaw },
+      end: { x: e[0], y: e[1], z: e[2], yaw: (start.yaw + sh.end.dyaw) % 360 },
       main, ribbons, cone, rigid: sh.rigid, length: main[main.length - 1].s
     };
   };
 
   // ---------- Frame piece geometry ----------
   P.dirOf = idx => { const a = (idx || 0) * Math.PI / 4; return [Math.cos(a), Math.sin(a)]; };
+  P.columnOnBase = p => (p.y || 0) <= 0.3;
   P.frameGeom = function (p) {
     switch (p.type) {
-      case 'column': return { x: p.x, z: p.z, y0: p.y || 0, y1: (p.y || 0) + p.h };
+      case 'column': {
+        const y0 = p.y || 0, on = P.columnOnBase(p);
+        return { x: p.x, z: p.z, y0, y1: y0 + p.len - (on ? S.columnFoot : 0), onBase: on, len: p.len };
+      }
       case 'beam': return { a: [p.x1, p.y, p.z1], b: [p.x2, p.y, p.z2], y: p.y };
-      case 'diag': { const d = P.dirOf(p.rot), r = p.run || S.diagRun;
-        return { a: [p.x, p.y, p.z], b: [p.x + d[0] * r, p.y + r, p.z + d[1] * r] }; }
-      case 'shelf': { const d = P.dirOf(p.rot), L = S.shelfLength;
-        return { a: [p.x, p.y, p.z], b: [p.x + d[0] * L, p.y, p.z + d[1] * L],
-                 cx: p.x + d[0] * L / 2, cz: p.z + d[1] * L / 2, y: p.y }; }
+      case 'diag': return { a: [p.x1, p.y1, p.z1], b: [p.x2, p.y2, p.z2], max: p.long ? S.diagLong : S.diagShort };
+      case 'shelf': {
+        const d = P.dirOf(p.rot), ext = (p.len || S.shelfDefault) + S.columnSize / 2;
+        return { a: [p.x, p.y, p.z], b: [p.x + d[0] * ext, p.y, p.z + d[1] * ext],
+                 cx: p.x + d[0] * ext / 2, cz: p.z + d[1] * ext / 2, y: p.y };
+      }
     }
     return null;
   };
@@ -197,11 +211,26 @@
     } else {
       const g = P.frameGeom(p), color = C.colors.frame;
       if (p.type === 'column') {
-        faces = segBox([g.x, g.y0, g.z], [g.x, g.y1, g.z], S.columnSize, S.columnSize, [1, 0, 0], pid, color, alpha);
+        const w = S.columnSize + (g.onBase ? 0 : 0.08);
+        faces = segBox([g.x, g.y0, g.z], [g.x, g.y1, g.z], w, w, [1, 0, 0], pid, color, alpha);
+        if (g.onBase) {                       // the splayed foot: four flaps lying flat on the base
+          const h = S.columnSize / 2, F = S.columnFoot, y = 0.04;
+          [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz]) => {
+            const px = -dz, pz = dx;           // perpendicular
+            const A = [g.x + dx * h + px * h, y, g.z + dz * h + pz * h], B = [g.x + dx * h - px * h, y, g.z + dz * h - pz * h];
+            const Cc = [B[0] + dx * F, y, B[2] + dz * F], D = [A[0] + dx * F, y, A[2] + dz * F];
+            faces.push({ v: [A, B, Cc, D], c: color, a: alpha, pid });
+          });
+        }
       } else if (p.type === 'beam') {
         faces = segBox(g.a, g.b, S.beamSize, S.beamSize, [0, 1, 0], pid, color, alpha);
       } else if (p.type === 'diag') {
         faces = segBox(g.a, g.b, 0.7, 0.25, [0, 1, 0], pid, color, alpha);
+        [g.a, g.b].forEach(e => {            // flat "attach to base" tab where the diagonal meets the floor
+          if (e[1] > 0.8) return;
+          const h = 0.45, y = 0.045, x = e[0], z = e[2];
+          faces.push({ v: [[x - h, y, z - h], [x + h, y, z - h], [x + h, y, z + h], [x - h, y, z + h]], c: color, a: alpha, pid });
+        });
       } else if (p.type === 'shelf') {
         faces = segBox([g.a[0], g.a[1] - 0.125, g.a[2]], [g.b[0], g.b[1] - 0.125, g.b[2]], S.shelfWidth, 0.25, [0, 1, 0], pid, color, alpha);
       }

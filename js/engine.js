@@ -93,6 +93,11 @@
 
       const items = [];
       for (const f of faces) {
+        if (f.sphere) {
+          const q = this.project(f.v[0]);
+          if (q) items.push({ f, pts: [q], d: q[2] - 0.8, rad: f.r / q[2] * this.focal });
+          continue;
+        }
         const pts = []; let d = 0, ok = true;
         for (const v of f.v) { const q = this.project(v); if (!q) { ok = false; break; } pts.push(q); d += q[2]; }
         if (ok) items.push({ f, pts, d: d / pts.length });
@@ -100,6 +105,14 @@
       items.sort((a, b) => b.d - a.d);
       ctx.lineJoin = 'round';
       for (const it of items) {
+        if (it.f.sphere) {
+          const x = it.pts[0][0], y = it.pts[0][1], R = Math.max(2.5, it.rad);
+          const gr = ctx.createRadialGradient(x - R * 0.35, y - R * 0.4, R * 0.1, x, y, R);
+          gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.45, '#aeb7c6'); gr.addColorStop(1, '#4b5563');
+          ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fillStyle = gr; ctx.fill();
+          ctx.strokeStyle = 'rgba(17,24,39,.8)'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.stroke();
+          continue;
+        }
         const f = it.f, st = styler(f) || {};
         const n = V.norm(V.cross(V.sub(f.v[1], f.v[0]), V.sub(f.v[2], f.v[0])));
         const k = 0.6 + 0.4 * Math.abs(V.dot(n, LIGHT));

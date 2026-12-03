@@ -70,3 +70,63 @@ input[type=number], input[type=text], .name { font: inherit; border: 1px solid #
 .order tr.sub td { background: #f6f7fa; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; }
 .profile { width: 100%; height: 170px; display: block; }
 .note { margin: 6px 0 0; color: #6b7280; font-size: 12px; }
+
+.hud-sim { top: 62px; left: 10px; }
+button.primary { background: #16a34a; border-color: #15803d; color: #fff; font-weight: 600; }
+button.primary:hover { background: #15803d; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; padding: 4px 9px; margin-left: -1px; }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button.on { background: #e6efff; border-color: #3b82f6; position: relative; }
+.chk { display: inline-flex; align-items: center; gap: 4px; }
+#btnStart.armed { background: #fff7d6; border-color: #d4a017; }
+.simresult { line-height: 1.4; }
+.simresult .big { font-weight: 700; font-size: 14px; display: flex; gap: 6px; align-items: flex-start; }
+.simresult .ok { color: #166534; }
+.simresult .bad { color: #9b1c1c; }
+.simresult p { margin: 4px 0 0; }
+.simresult .small { color: #6b7280; font-size: 12px; margin-top: 6px; }
+
+/* ---------- print design sheet ---------- */
+#printSheet { display: none; }
+@page { size: letter landscape; margin: 0.35in; }
+@media print {
+  html, body { height: auto; overflow: visible; display: block; background: #fff; }
+  .top, .layout { display: none !important; }
+  #printSheet { display: flex; flex-direction: column; width: 10.3in; height: 7.8in; overflow: hidden; font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 10pt; page-break-after: avoid; }
+  #printSheet .ph { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #111; padding-bottom: 3px; }
+  #printSheet .pt1 { font-size: 16pt; font-weight: bold; }
+  #printSheet .pn { font-size: 12pt; }
+  #printSheet .fill { display: inline-block; min-width: 3.2in; border-bottom: 1px solid #111; padding: 0 4px; font-weight: bold; }
+  #printSheet .pg { margin: 5px 0 2px; font-size: 10pt; }
+  #printSheet .blank { display: inline-block; width: 1.9in; border-bottom: 1px solid #111; margin-left: 8px; height: 12px; }
+  #printSheet .pv { height: 4.1in; flex: none; display: flex; align-items: flex-start; }
+  #printSheet .pb { display: grid; grid-template-columns: 3.9in 1.9in 4.3in; gap: 0.12in; flex: 1; min-height: 0; margin-top: 4px; }
+  #printSheet .pt { border-collapse: collapse; width: 100%; font-size: 8.5pt; }
+  #printSheet .pt th, #printSheet .pt td { border: 1px solid #111; padding: 2px 4px; height: 0.25in; }
+  #printSheet .pt th { background: #eee; text-align: left; font-size: 8pt; }
+  #printSheet .pt .n { width: 0.55in; text-align: center; font-weight: bold; }
+  #printSheet .ck { border: 1px solid #111; padding: 4px 6px; height: 100%; font-size: 9pt; line-height: 1.5; }
+  #printSheet .ck .st { margin-top: 4px; font-size: 8pt; color: #7a1c1c; }
+  #printSheet .pb3 { border: 1px solid #111; padding: 3px 6px; font-size: 9pt; }
+  #printSheet .pf { font-size: 7.5pt; color: #444; margin-top: 3px; flex: none; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+.tips { list-style: none; margin: 8px 0 0; padding: 0; }
+.tips li { padding: 5px 7px; margin-bottom: 4px; border-radius: 6px; background: #fff8e6; border: 1px solid #f0dca0; color: #7a5a00; cursor: pointer; line-height: 1.3; }
+.tips li:hover { background: #fff1c7; }
+
+/* ---------- examples picker ---------- */
+.modal { position: fixed; inset: 0; background: rgba(17,24,39,.5); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal[hidden] { display: none; }
+.modalbox { background: #fff; border-radius: 12px; padding: 14px 16px; width: min(980px, 94vw); max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.modalhead { display: flex; justify-content: space-between; align-items: center; font-size: 16px; }
+.exlist { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 8px; }
+.excard { border: 1px solid #d5dae2; border-radius: 10px; padding: 10px; background: #fafbfc; }
+.excard canvas { width: 100%; height: 150px; display: block; border-radius: 8px; background: #eef1f6; }
+.excard h3 { margin: 8px 0 2px; font-size: 15px; }
+.excard p { margin: 2px 0; line-height: 1.35; }
+.excard .tag { font-weight: 700; color: #1f3a5f; }
+.excard button.primary { margin-top: 8px; width: 100%; }

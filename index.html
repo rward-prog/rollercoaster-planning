@@ -13,6 +13,8 @@
   <div class="spacer"></div>
   <button id="btnUndo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
   <button id="btnNew">New</button>
+  <button id="btnExamples">Examples</button>
+  <button id="btnPrint">🖨 Print design sheet</button>
   <button id="btnSave">Save file</button>
   <button id="btnLoad">Load file</button>
   <input id="fileInput" type="file" accept=".json,application/json" hidden>
@@ -35,18 +37,34 @@
       <span class="hudunit">in.</span>
       <input id="hRange" type="range" min="0" max="60" step="1" value="24">
     </div>
+    <div class="hud hud-sim" id="simHud">
+      <button id="btnDrop" class="primary">▶ Drop marble</button>
+      <button id="btnPause" disabled>⏸ Pause</button>
+      <span class="hudlabel">Speed</span>
+      <span class="seg" id="speedSeg"><button data-s="0">¼×</button><button data-s="1" class="on">½×</button><button data-s="2">1×</button></span>
+      <label class="chk"><input type="checkbox" id="chkFollow" checked> Follow</label>
+      <button id="btnStart">Set start</button>
+    </div>
     <div class="hud hud-tr">
       <button id="viewReset" class="mini wide">Reset view</button>
       <button id="viewTop" class="mini wide">Top-down</button>
     </div>
-    <div class="hud hud-bl" id="hudHelp">Drag = rotate · Shift-drag = move view · Scroll or pinch = zoom · R = turn piece · F = flip · Delete = remove · Up/Down = placing height</div>
+    <div class="hud hud-bl" id="hudHelp">Drag = rotate · Shift-drag = move view · Scroll or pinch = zoom · R = turn · F = flip · + / − = curve turn · Delete = remove · Up/Down = placing height (loose track)</div>
     <div id="toast" class="toast" hidden></div>
   </section>
 
   <aside class="right">
+    <section class="card" id="exTip" hidden>
+      <h2>Example: <span id="exTipTitle"></span></h2>
+      <div id="exTipBody"></div>
+    </section>
     <section class="card">
       <h2>Design checklist</h2>
       <ul id="checklist" class="checklist"></ul>
+    </section>
+    <section class="card">
+      <h2>Marble test</h2>
+      <div id="simResult" class="simresult"></div>
     </section>
     <section class="card">
       <h2>Stability</h2>
@@ -68,10 +86,23 @@
   </aside>
 </main>
 
+<div id="exModal" class="modal" hidden>
+  <div class="modalbox" role="dialog" aria-label="Example coasters">
+    <div class="modalhead"><b>Example coasters</b><button id="exClose" class="mini wide">Close</button></div>
+    <p class="note">Pick one to open it and change it. Loading an example <b>deletes your current design</b>. Example pieces are black.</p>
+    <div id="exList" class="exlist"></div>
+  </div>
+</div>
+
+<div id="printSheet"></div>
+
 <script src="js/config.js"></script>
 <script src="js/geometry.js"></script>
+<script src="js/examples.js"></script>
 <script src="js/checks.js"></script>
+<script src="js/sim.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/app.js"></script>
+<script src="js/print.js"></script>
 </body>
 </html>
