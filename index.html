@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Roller Coaster Planner</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Paper Roller Coaster Planner</div>
+  <input id="name" class="name" maxlength="40" placeholder="Name your coaster…" aria-label="Coaster name" autocomplete="off">
+  <div class="spacer"></div>
+  <button id="btnUndo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+  <button id="btnNew">New</button>
+  <button id="btnSave">Save file</button>
+  <button id="btnLoad">Load file</button>
+  <input id="fileInput" type="file" accept=".json,application/json" hidden>
+</header>
+
+<main class="layout">
+  <aside class="left">
+    <button id="toolSelect" class="tool selecttool active">➤ Select / Move</button>
+    <div id="palette"></div>
+    <div id="toolHint" class="toolhint"></div>
+  </aside>
+
+  <section class="center">
+    <canvas id="view"></canvas>
+    <div class="hud hud-tl">
+      <span class="hudlabel">Placing height</span>
+      <button id="hMinus" class="mini">−</button>
+      <input id="hNum" type="number" min="0" max="60" step="1" value="24">
+      <button id="hPlus" class="mini">+</button>
+      <span class="hudunit">in.</span>
+      <input id="hRange" type="range" min="0" max="60" step="1" value="24">
+    </div>
+    <div class="hud hud-tr">
+      <button id="viewReset" class="mini wide">Reset view</button>
+      <button id="viewTop" class="mini wide">Top-down</button>
+    </div>
+    <div class="hud hud-bl" id="hudHelp">Drag = rotate · Shift-drag = move view · Scroll or pinch = zoom · R = turn piece · F = flip · Delete = remove · Up/Down = placing height</div>
+    <div id="toast" class="toast" hidden></div>
+  </section>
+
+  <aside class="right">
+    <section class="card">
+      <h2>Design checklist</h2>
+      <ul id="checklist" class="checklist"></ul>
+    </section>
+    <section class="card">
+      <h2>Stability</h2>
+      <div id="stability"></div>
+    </section>
+    <section class="card" id="inspectorCard">
+      <h2>Selected piece</h2>
+      <div id="inspector"></div>
+    </section>
+    <section class="card">
+      <h2>Pieces to order</h2>
+      <table id="order" class="order"></table>
+    </section>
+    <section class="card">
+      <h2>Shape of the ride</h2>
+      <canvas id="profile" class="profile"></canvas>
+      <p class="note">Shape only, with no numbers. Measure the real heights when you build!</p>
+    </section>
+  </aside>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/geometry.js"></script>
+<script src="js/checks.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

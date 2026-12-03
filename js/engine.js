@@ -1,0 +1,131 @@
+/* A tiny 3D renderer (no libraries): orbit camera, perspective, depth-sorted faces. */
+(function () {
+  'use strict';
+  const P = window.PCP, V = P.V;
+  const hexCache = {};
+  function rgb(h) {
+    if (hexCache[h]) return hexCache[h];
+    const n = parseInt(h.slice(1), 16);
+    return (hexCache[h] = [(n >> 16) & 255, (n >> 8) & 255, n & 255]);
+  }
+  function shade(h, k, a) {
+    const c = rgb(h), r = Math.min(255, Math.round(c[0] * k)), g = Math.min(255, Math.round(c[1] * k)), b = Math.min(255, Math.round(c[2] * k));
+    return a < 1 ? 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')' : 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+  const LIGHT = V.norm([-0.35, 0.85, 0.4]);
+
+  function inPoly(x, y, pts) {
+    let ins = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) ins = !ins;
+    }
+    return ins;
+  }
+
+  class Renderer {
+    constructor(canvas) {
+      this.cv = canvas; this.ctx = canvas.getContext('2d');
+      this.fov = 40 * Math.PI / 180;
+      this.items = [];
+      this.resetView();
+      this.resize();
+    }
+    resetView() {
+      const b = P.CONFIG.base;
+      this.cam = { theta: Math.PI / 2 - 0.6, phi: 0.42, dist: Math.max(60, b.length * 2.5), target: [b.length / 2, 11, b.width / 2] };
+    }
+    topView() {
+      const b = P.CONFIG.base;
+      this.cam = { theta: Math.PI / 2, phi: 1.5, dist: Math.max(75, b.length * 2.8), target: [b.length / 2, 8, b.width / 2] };
+    }
+    resize() {
+      const dpr = window.devicePixelRatio || 1, r = this.cv.getBoundingClientRect();
+      this.w = Math.max(10, r.width); this.h = Math.max(10, r.height); this.dpr = dpr;
+      this.cv.width = Math.round(this.w * dpr); this.cv.height = Math.round(this.h * dpr);
+      this.focal = (this.h / 2) / Math.tan(this.fov / 2);
+    }
+    basis() {
+      const c = this.cam, cp = Math.cos(c.phi), sp = Math.sin(c.phi);
+      const eye = [c.target[0] + c.dist * cp * Math.cos(c.theta), c.target[1] + c.dist * sp, c.target[2] + c.dist * cp * Math.sin(c.theta)];
+      const f = V.norm(V.sub(c.target, eye)), r = V.norm(V.cross(f, [0, 1, 0])), u = V.cross(r, f);
+      return { eye, f, r, u };
+    }
+    project(p) {
+      const B = this.B, d = V.sub(p, B.eye), z = V.dot(d, B.f);
+      if (z < 0.5) return null;
+      return [this.w / 2 + V.dot(d, B.r) / z * this.focal, this.h / 2 - V.dot(d, B.u) / z * this.focal, z];
+    }
+    ray(sx, sy) {
+      const B = this.B;
+      const d = V.norm(V.add(V.add(B.f, V.scale(B.r, (sx - this.w / 2) / this.focal)), V.scale(B.u, -(sy - this.h / 2) / this.focal)));
+      return { o: B.eye, d };
+    }
+    // point where the mouse ray meets the horizontal plane at height y
+    ground(sx, sy, y) {
+      this.B = this.basis();
+      const r = this.ray(sx, sy);
+      if (Math.abs(r.d[1]) < 1e-6) return null;
+      const t = (y - r.o[1]) / r.d[1];
+      if (t < 0) return null;
+      return [r.o[0] + r.d[0] * t, y, r.o[2] + r.d[2] * t];
+    }
+    orbit(dx, dy) {
+      this.cam.theta -= dx * 0.006;
+      this.cam.phi = Math.max(0.06, Math.min(1.5, this.cam.phi + dy * 0.006));
+    }
+    pan(dx, dy) {
+      const B = this.basis(), k = this.cam.dist / this.focal;
+      this.cam.target = V.add(this.cam.target, V.add(V.scale(B.r, -dx * k), V.scale(B.u, dy * k)));
+    }
+    zoom(delta) {
+      this.cam.dist = Math.max(14, Math.min(220, this.cam.dist * Math.exp(delta * 0.0015)));
+    }
+
+    draw(faces, styler, before, after) {
+      const ctx = this.ctx;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      const g = ctx.createLinearGradient(0, 0, 0, this.h);
+      g.addColorStop(0, '#f8f9fb'); g.addColorStop(1, '#e4e8ee');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, this.w, this.h);
+      this.B = this.basis();
+      if (before) before(ctx, this);
+
+      const items = [];
+      for (const f of faces) {
+        const pts = []; let d = 0, ok = true;
+        for (const v of f.v) { const q = this.project(v); if (!q) { ok = false; break; } pts.push(q); d += q[2]; }
+        if (ok) items.push({ f, pts, d: d / pts.length });
+      }
+      items.sort((a, b) => b.d - a.d);
+      ctx.lineJoin = 'round';
+      for (const it of items) {
+        const f = it.f, st = styler(f) || {};
+        const n = V.norm(V.cross(V.sub(f.v[1], f.v[0]), V.sub(f.v[2], f.v[0])));
+        const k = 0.6 + 0.4 * Math.abs(V.dot(n, LIGHT));
+        ctx.beginPath();
+        ctx.moveTo(it.pts[0][0], it.pts[0][1]);
+        for (let i = 1; i < it.pts.length; i++) ctx.lineTo(it.pts[i][0], it.pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = shade(st.color || f.c, k, st.alpha != null ? st.alpha : (f.a != null ? f.a : 1));
+        ctx.fill();
+        ctx.strokeStyle = st.stroke || 'rgba(25,30,45,0.35)';
+        ctx.lineWidth = st.lw || 0.8;
+        if (st.dash) ctx.setLineDash(st.dash); else ctx.setLineDash([]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      this.items = items;
+      if (after) after(ctx, this);
+    }
+
+    pick(x, y) {
+      for (let i = this.items.length - 1; i >= 0; i--) {
+        const it = this.items[i];
+        if (it.f.pid && !it.f.ghost && inPoly(x, y, it.pts)) return it.f.pid;
+      }
+      return null;
+    }
+  }
+  P.Renderer = Renderer;
+})();
