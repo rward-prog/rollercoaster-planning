@@ -11,10 +11,18 @@
   let R = {}, ana = null, faceCache = [], ghost = null, history = [], dirty = true, toastTimer = null, exIds = new Set();
   const EX_COLOR = '#262626';
   const SPEEDS = [0.25, 0.5, 1];
-  const sim = { res: null, playing: false, done: false, t: 0, speed: 1, follow: true, last: 0, raf: 0 };
+  const sim = { res: null, playing: false, done: false, t: 0, speed: 1, follow: true, last: 0, raf: 0, reached: false, camBackup: null };
 
-  const canvas = $('view');
-  const renderer = new P.Renderer(canvas);
+  // four panes: top, 3D, front, side. `renderer` and `canvas` always point at the pane in use.
+  const panes = {};
+  document.querySelectorAll('.pane').forEach(el => {
+    const id = el.dataset.view, cv = el.querySelector('canvas');
+    panes[id] = { id, el, canvas: cv, renderer: new P.Renderer(cv, id), autoFit: true };
+  });
+  let curPane = panes.persp, renderer = curPane.renderer, canvas = curPane.canvas;
+  const usePane = pane => { curPane = pane; renderer = pane.renderer; canvas = pane.canvas; };
+  const setCursor = c => { Object.keys(panes).forEach(k => { panes[k].canvas.style.cursor = c; }); };
+  const layout = { mode: 'quad', single: 'persp' };
 
   // ---------- helpers ----------
   const meta = id => P.PIECES.find(m => m.id === id);
@@ -22,7 +30,8 @@
   const snap = v => Math.round(v / C.grid) * C.grid;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const num = (v, d) => { v = Number(v); return isFinite(v) ? v : d; };
-  const colorOf = t => C.colors[P.isTrack(t) ? t : 'frame'];
+  const colorOf = t => C.colors[t === 'hill' ? 'straight' : (P.isTrack(t) ? t : 'frame')];
+  const colsText = h => { const n = Math.round(h / (S.columnLength - S.columnFoot) * 10) / 10; return (n % 1 === 0 ? n : n.toFixed(1)) + (n === 1 ? ' column' : ' columns'); };
   const toolType = t => (t === 'diagL' ? 'diag' : t);
   const colEdge = S.columnFoot + S.columnSize / 2;       // column centers stay this far from the base edge
 
@@ -67,6 +76,7 @@
 
   function commit() {
     rebuild();
+    Object.keys(panes).forEach(k => { const pn = panes[k]; if (pn.renderer.ortho && pn.autoFit && pn.renderer.fitH && maxDesignY() + 2 > pn.renderer.fitH) fitPane(pn); });
     if (ui.simStart && !byId(ui.simStart.pid)) ui.simStart = null;
     simReset();
     save();
@@ -176,11 +186,11 @@
 
   // ---------- tools ----------
   function setTool(t) {
-    ui.tool = t; ui.pend = null; ghost = null;
+    ui.tool = t; ui.pend = null; ghost = null; setToolStatus(null, '');
     document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
     const m = meta(t);
     $('toolHint').textContent = m ? m.hint : 'Click a piece to select it. Drag a piece to move it. Drag empty space to rotate the view.';
-    canvas.style.cursor = t === 'select' ? 'default' : 'crosshair';
+    setCursor(t === 'select' ? 'default' : 'crosshair');
     computeGhost(); requestRender();
   }
 
@@ -267,7 +277,7 @@
     const consider = (pos, id, kind) => {
       const q = renderer.project(pos); if (!q) return;
       const d = Math.hypot(q[0] - sx, q[1] - sy);
-      if (d < C.snapRadius && (!best || d < best.d)) best = { d, pos, id, kind };
+      if (d < C.snapRadius && (!best || d < best.d - 1.5 || (Math.abs(d - best.d) <= 1.5 && Math.abs(pos[1] - ui.placeH) < Math.abs(best.pos[1] - ui.placeH)))) best = { d, pos, id, kind };
     };
     state.pieces.forEach(p => {
       if (p.type === 'column') {
@@ -310,9 +320,10 @@
   }
 
   // ---------- ghost (preview) ----------
-  function computeGhost() {
+  function computeGhostRaw() {
     ghost = null;
     if (ui.tool === 'select' || !ui.mouse) return;
+    usePane(ui.mouse.pane);
     renderer.B = renderer.basis();
     const sx = ui.mouse.x, sy = ui.mouse.y, t = ui.tool, H = ui.placeH, Lb = C.base.length, Wb = C.base.width;
 
@@ -344,12 +355,20 @@
       const s = snapFrame(sx, sy, {});
       if (!s) { ghost = { piece: null }; return; }
       ghost = { piece: { id: 'ghost', type: 'shelf', x: s.pos[0], z: s.pos[2], y: s.pos[1], rot: ui.yawIdx, len: S.shelfDefault }, snap: s, hint: { pos: s.pos, aligned: true } };
-    } else if (P.isTrack(t)) {
+    } else if (P.isTrack(t) || t === 'hill') {
       const m = meta(t), RAD = C.snapRadius;
-      const mk = extra => Object.assign({ id: 'ghost', type: t, prev: null, flip: ui.flip, drop: m.drop, turn: ui.turn }, extra);
+      const proto = t === 'hill' ? [{ type: 'straight', drop: S.hillUp }, { type: 'straight', drop: S.hillDown }] : [{ type: t, drop: m.drop }];
+      const mk = extra => Object.assign({ id: 'ghost', type: proto[0].type, prev: null, flip: ui.flip, drop: proto[0].drop, turn: ui.turn }, extra);
+      const rest = () => proto.slice(1).map((q, i) => ({ id: 'ghost' + (i + 2), type: q.type, prev: null, flip: ui.flip, drop: q.drop, turn: ui.turn }));
+      const solveRun = (first, start) => {
+        const list = [first].concat(rest()), res = []; let st = start;
+        list.forEach(q => { const r = P.solve(q, st); res.push(r); st = { x: r.end.x, y: r.end.y, z: r.end.z, yaw: r.end.yaw }; });
+        return { list, res };
+      };
       const g = ground(sx, sy, H);
       const freePiece = g ? mk({ x: snap(g[0]), z: snap(g[2]), y: H, yaw: ui.yawIdx * 45 }) : null;
-      const freeRes = freePiece ? P.solve(freePiece, { x: freePiece.x, y: freePiece.y, z: freePiece.z, yaw: freePiece.yaw }) : null;
+      const freeRun = freePiece ? solveRun(freePiece, { x: freePiece.x, y: freePiece.y, z: freePiece.z, yaw: freePiece.yaw }) : null;
+      const freeEnd = freeRun ? freeRun.res[freeRun.res.length - 1].end : null;
       let best = null, mis = null;
       const consider = c => { if (c.aligned) { if (!best || c.d < best.d) best = c; } else if (!mis || c.d < mis.d) mis = c; };
       openEnds().forEach(e => {
@@ -357,12 +376,12 @@
         const d = Math.hypot(q[0] - sx, q[1] - sy);
         if (d < RAD) consider({ kind: 'start', d, e, aligned: angDiff(ui.yawIdx * 45, e.yaw) <= 50, pos: e.pos });
       });
-      if (freeRes) {
-        const qe = renderer.project([freeRes.end.x, freeRes.end.y, freeRes.end.z]);
+      if (freeEnd) {
+        const qe = renderer.project([freeEnd.x, freeEnd.y, freeEnd.z]);
         if (qe) heads().forEach(h => {
           const q = renderer.project(h.pos); if (!q) return;
           const d = Math.hypot(q[0] - qe[0], q[1] - qe[1]);
-          if (d < RAD) consider({ kind: 'end', d, h, aligned: angDiff(freeRes.end.yaw, h.yaw) <= 50, pos: h.pos });
+          if (d < RAD) consider({ kind: 'end', d, h, aligned: angDiff(freeEnd.yaw, h.yaw) <= 50, pos: h.pos });
         });
       }
       let piece = null, start = null, snapEnd = null, joinHead = null, hint = null;
@@ -370,7 +389,7 @@
         piece = mk({ prev: best.e.id }); const e = R[best.e.id].end;
         start = { x: e.x, y: e.y, z: e.z, yaw: e.yaw }; snapEnd = best.e;
       } else if (best && best.kind === 'end') {
-        const pose = backFromEnd(runEnd0([mk({})]), R[best.h.id].start);
+        const pose = backFromEnd(runEnd0([mk({})].concat(rest())), R[best.h.id].start);
         piece = mk({ x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw }); start = pose; joinHead = best.h;
       } else {
         const sup = supportSnap(sx, sy);
@@ -382,9 +401,45 @@
         } else return;
       }
       if (!hint) hint = best ? { pos: best.pos, aligned: true } : (mis ? { pos: mis.pos, aligned: false } : null);
-      ghost = { piece, res: P.solve(piece, start), snapEnd, joinHead, hint };
+      const run = solveRun(piece, start);
+      ghost = { piece, res: run.res[0], run: run.list, runRes: run.res, snapEnd, joinHead, hint };
     }
   }
+
+  function setToolStatus(kind, text) {
+    const el = $('toolStatus'); if (!el) return;
+    el.className = 'toolstatus' + (kind ? ' ' + kind : ''); el.textContent = text || ''; el.hidden = !text;
+  }
+
+  // Would this preview hold up (and what would it fix)? Same checks as for placed pieces.
+  function evalGhost() {
+    if (ui.tool === 'select' || !ghost) { setToolStatus(null, ''); return; }
+    ghost.status = 'neutral'; ghost.flagHypo = null; ghost.fixed = null;
+    const t = ui.tool;
+    if (!ghost.piece) {
+      if (t === 'beam' || t === 'diag' || t === 'diagL') setToolStatus(ghost.snap ? 'ok' : null, ghost.snap ? '✓ Good spot. Click it, then click the second spot.' : 'Move onto a column to start.');
+      else if (t === 'shelf') setToolStatus(null, 'Move onto a column.');
+      else setToolStatus(null, '');
+      return;
+    }
+    const list = ghost.run ? ghost.run.map((q, i) => Object.assign({}, q, { id: i ? 'ghost' + (i + 1) : 'ghost' })) : [Object.assign({}, ghost.piece, { id: 'ghost' })];
+    for (let i = 1; i < list.length; i++) list[i].prev = list[i - 1].id;
+    const R2 = Object.assign({}, R);
+    if (ghost.runRes) ghost.runRes.forEach((r, i) => { R2[list[i].id] = r; });
+    const a2 = P.analyze({ pieces: state.pieces.concat(list) }, R2);
+    const mine = [];
+    list.forEach(q => (a2.flagged.get(q.id) || []).forEach(m => { if (mine.indexOf(m) < 0) mine.push(m); }));
+    const isSpan = m => /Needs another support/.test(m);
+    const bad = mine.find(m => !isSpan(m)), warn = mine.find(isSpan);
+    const fixed = new Set(); ana.flagged.forEach((_, id) => { if (!a2.flagged.has(id)) fixed.add(id); });
+    ghost.flagHypo = a2.flagged; ghost.fixed = fixed;
+    ghost.status = bad ? 'bad' : (warn ? 'warn' : 'ok');
+    const track = P.isTrack(list[0].type);
+    if (bad) setToolStatus('bad', '✖ ' + bad);
+    else if (warn) setToolStatus('warn', '⚠ ' + warn);
+    else setToolStatus('ok', (track ? '✓ This piece is held up.' : '✓ This spot works.') + (fixed.size ? ' It would hold up ' + fixed.size + ' red piece' + (fixed.size === 1 ? '' : 's') + '.' : ''));
+  }
+  function computeGhost() { computeGhostRaw(); evalGhost(); }
 
   // ---------- adding / removing ----------
   function addPiece(p) { p.id = 'p' + (state.nextId++); state.pieces.push(p); return p; }
@@ -403,7 +458,7 @@
   function finishAdd(p) { ui.selected = p.id; ui.pend = null; commit(); }
 
   function commitPlace() {
-    if (!ghost) return;
+    if (!ghost) { if (ui.mouse && ui.mouse.pane.renderer.ortho && ui.mouse.pane.renderer.mode !== 'top') toast('To place a new piece, click in the Top or 3D view, or click on a piece to snap onto it.'); return; }
     const t = ui.tool;
     if (t === 'beam') {
       if (!ghost.snap) { toast('Click a spot on a column.'); return; }
@@ -430,11 +485,13 @@
     pushHistory();
     const src = Object.assign({}, ghost.piece); delete src.id;
     const p = addPiece(src);
-    if (ghost.joinHead) { const h = byId(ghost.joinHead.id); if (h) h.prev = p.id; }
+    let last = p;
+    (ghost.run || []).slice(1).forEach(q => { const s2 = Object.assign({}, q); delete s2.id; s2.prev = last.id; last = addPiece(s2); });
+    if (ghost.joinHead) { const h = byId(ghost.joinHead.id); if (h) h.prev = last.id; }
     ui.selected = p.id; ui.pend = null;
     commit();
-    if (P.isTrack(p.type) && R[p.id]) {            // keep the next piece facing the way this one ends
-      ui.yawIdx = ((Math.round(R[p.id].end.yaw / 45) % 8) + 8) % 8;
+    if (P.isTrack(last.type) && R[last.id]) {      // keep the next piece facing the way this one ends
+      ui.yawIdx = ((Math.round(R[last.id].end.yaw / 45) % 8) + 8) % 8;
       computeGhost(); requestRender();
     }
   }
@@ -459,20 +516,30 @@
     }
     d.orig = JSON.parse(JSON.stringify(p));
     d.planeY = p.type === 'diag' ? p.y1 : (p.y || 0);
-    d.startHit = ground(d.startX, d.startY, d.planeY);
+    d.flat = renderer.ortho && renderer.mode !== 'top';       // front and side views move by screen distance
+    d.startHit = d.flat ? [0, 0, 0] : ground(d.startX, d.startY, d.planeY);
     d.exclude = P.isTrack(p.type) ? downstream(p.id) : null;
     return !!d.startHit;
   }
   function moveUpdate(d, pos) {
     const p = byId(d.pid), o = d.orig;
-    const hit = ground(pos.x, pos.y, d.planeY); if (!hit) return;
-    const dx = snap(hit[0] - d.startHit[0]), dz = snap(hit[2] - d.startHit[2]);
-    if (p.type === 'beam' || p.type === 'diag') { p.x1 = o.x1 + dx; p.x2 = o.x2 + dx; p.z1 = o.z1 + dz; p.z2 = o.z2 + dz; }
+    let dx = 0, dy = 0, dz = 0;
+    if (d.flat) {
+      const sc = renderer.cam.scale, px = pos.x - d.startX, py = pos.y - d.startY;
+      dy = snap(-py / sc);
+      if (renderer.mode === 'front') dx = snap(px / sc); else dz = snap(-px / sc);
+    } else {
+      const hit = ground(pos.x, pos.y, d.planeY); if (!hit) return;
+      dx = snap(hit[0] - d.startHit[0]); dz = snap(hit[2] - d.startHit[2]);
+    }
+    if (p.type === 'beam') { p.x1 = o.x1 + dx; p.x2 = o.x2 + dx; p.z1 = o.z1 + dz; p.z2 = o.z2 + dz; p.y = Math.max(0, o.y + dy); }
+    else if (p.type === 'diag') { p.x1 = o.x1 + dx; p.x2 = o.x2 + dx; p.z1 = o.z1 + dz; p.z2 = o.z2 + dz; p.y1 = Math.max(0, o.y1 + dy); p.y2 = Math.max(0, o.y2 + dy); }
     else if (p.type === 'column' && P.columnOnBase(p)) { p.x = clamp(o.x + dx, colEdge, C.base.length - colEdge); p.z = clamp(o.z + dz, colEdge, C.base.width - colEdge); }
+    else if (p.type === 'shelf') { p.x = o.x + dx; p.z = o.z + dz; p.y = Math.max(0, o.y + dy); }
     else { p.x = o.x + dx; p.z = o.z + dz; }
     if (P.isTrack(p.type)) {
       if (d.joined) { const hh = byId(d.joined); if (hh) hh.prev = null; d.joined = null; }
-      p.prev = null; p.y = o.y; p.yaw = o.yaw;
+      p.prev = null; p.y = Math.max(0, o.y + dy); p.yaw = o.yaw;
       rebuild();
       const RAD = C.snapRadius, run = chainFrom(p), tail = run[run.length - 1], ex = d.exclude;
       let best = null, mis = null;
@@ -500,70 +567,82 @@
     rebuild(); updatePanels(); requestRender();
   }
 
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-  canvas.addEventListener('pointerdown', e => {
-    canvas.setPointerCapture(e.pointerId);
-    const pos = localPos(e);
-    renderer.B = renderer.basis();
-    const d = { startX: pos.x, startY: pos.y, lastX: pos.x, lastY: pos.y, button: e.button, pan: e.shiftKey || e.altKey || e.button === 1 || e.button === 2, moved: false, mode: null, pid: null };
-    ui.drag = d;
-    if (d.button === 0 && !d.pan && ui.tool === 'select') {
-      const pid = renderer.pick(pos.x, pos.y);
-      if (pid) { d.pid = pid; selectPiece(pid); }
-    }
-  });
-  canvas.addEventListener('pointermove', e => {
-    const pos = localPos(e); ui.mouse = pos;
-    const d = ui.drag;
-    if (d) {
-      if (!d.moved && Math.hypot(pos.x - d.startX, pos.y - d.startY) > 4) {
-        d.moved = true;
-        d.mode = d.pan ? 'pan' : (d.pid ? 'move' : 'orbit');
-        if (d.mode === 'move' && !moveInit(d)) d.mode = 'orbit';
-      }
-      if (d.moved) {
-        const dx = pos.x - d.lastX, dy = pos.y - d.lastY;
-        if (d.mode === 'orbit') { renderer.orbit(dx, dy); }
-        else if (d.mode === 'pan') { renderer.pan(dx, dy); }
-        else if (d.mode === 'move') { moveUpdate(d, pos); }
-        d.lastX = pos.x; d.lastY = pos.y;
-        requestRender();
-      }
-      return;
-    }
-    if (ui.tool === 'select') {
+  function attachPane(pane) {
+    const cv = pane.canvas;
+    const local = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    cv.addEventListener('pointerdown', e => {
+      usePane(pane);
+      if (pane.id === 'persp' && !(sim.res && sim.playing)) sim.camBackup = null;      // the user is steering the view now
+      cv.setPointerCapture(e.pointerId);
+      const pos = local(e);
       renderer.B = renderer.basis();
-      const h = renderer.pick(pos.x, pos.y);
-      if (h !== ui.hover) { ui.hover = h; canvas.style.cursor = h ? 'pointer' : 'default'; requestRender(); }
-    } else { computeGhost(); requestRender(); }
-  });
-  canvas.addEventListener('pointerup', e => {
-    const d = ui.drag; ui.drag = null; ui.snapHint = null;
-    if (!d) return;
-    if (!d.moved && d.button === 0 && !d.pan && ui.simArm) {
-      const pos = localPos(e);
-      renderer.B = renderer.basis();
-      const pid = renderer.pick(pos.x, pos.y), pc = pid && byId(pid);
-      if (pc && P.isTrack(pc.type) && R[pid]) {
-        let best = null, bd = 1e9;
-        R[pid].main.forEach(s => { const q = renderer.project(s.p); if (q) { const dd = Math.hypot(q[0] - pos.x, q[1] - pos.y); if (dd < bd) { bd = dd; best = s; } } });
-        ui.simStart = { pid, f: best.s / R[pid].length };
-        ui.simArm = false; simReset(); requestRender();
-      } else toast('Click on a piece of track.');
-      return;
-    }
-    if (!d.moved && d.button === 0 && !d.pan) {
-      if (ui.tool !== 'select') { computeGhost(); commitPlace(); }
-      else if (!d.pid) selectPiece(null);
-    }
-    if (d.moved && d.mode === 'move') commit();
-  });
-  canvas.addEventListener('pointerleave', () => { if (!ui.drag) { ui.mouse = null; ghost = null; ui.hover = null; requestRender(); } });
-  canvas.addEventListener('wheel', e => {
-    e.preventDefault();
-    renderer.zoom(e.ctrlKey ? e.deltaY * 4 : e.deltaY);
-    requestRender();
-  }, { passive: false });
+      const d = { startX: pos.x, startY: pos.y, lastX: pos.x, lastY: pos.y, button: e.button, pan: e.shiftKey || e.altKey || e.button === 1 || e.button === 2, moved: false, mode: null, pid: null, pane };
+      ui.drag = d;
+      if (d.button === 0 && !d.pan && ui.tool === 'select') {
+        const pid = renderer.pick(pos.x, pos.y);
+        if (pid) { d.pid = pid; selectPiece(pid); }
+      }
+    });
+    cv.addEventListener('pointermove', e => {
+      usePane(pane);
+      const pos = local(e); pos.pane = pane; ui.mouse = pos;
+      const d = ui.drag;
+      if (d) {
+        if (!d.moved && Math.hypot(pos.x - d.startX, pos.y - d.startY) > 4) {
+          d.moved = true;
+          d.mode = d.pan ? 'pan' : (d.pid ? 'move' : (renderer.ortho ? 'pan' : 'orbit'));
+          if (d.mode === 'move' && !moveInit(d)) d.mode = renderer.ortho ? 'pan' : 'orbit';
+        }
+        if (d.moved) {
+          const dx = pos.x - d.lastX, dy = pos.y - d.lastY;
+          if (d.mode === 'orbit') { renderer.orbit(dx, dy); }
+          else if (d.mode === 'pan') { renderer.pan(dx, dy); if (renderer.ortho) pane.autoFit = false; }
+          else if (d.mode === 'move') { moveUpdate(d, pos); }
+          d.lastX = pos.x; d.lastY = pos.y;
+          requestRender();
+        }
+        return;
+      }
+      if (ui.tool === 'select') {
+        renderer.B = renderer.basis();
+        const h = renderer.pick(pos.x, pos.y);
+        if (h !== ui.hover) { ui.hover = h; setCursor(h ? 'pointer' : 'default'); requestRender(); }
+      } else { computeGhost(); requestRender(); }
+    });
+    cv.addEventListener('pointerup', e => {
+      usePane(pane);
+      const d = ui.drag; ui.drag = null; ui.snapHint = null;
+      if (!d) return;
+      if (!d.moved && d.button === 0 && !d.pan && ui.simArm) {
+        const pos = local(e);
+        renderer.B = renderer.basis();
+        const pid = renderer.pick(pos.x, pos.y), pc = pid && byId(pid);
+        if (pc && P.isTrack(pc.type) && R[pid]) {
+          let best = null, bd = 1e9;
+          R[pid].main.forEach(s => { const q = renderer.project(s.p); if (q) { const dd = Math.hypot(q[0] - pos.x, q[1] - pos.y); if (dd < bd) { bd = dd; best = s; } } });
+          ui.simStart = { pid, f: best.s / R[pid].length };
+          ui.simArm = false; simReset(); requestRender();
+        } else toast('Click on a piece of track.');
+        return;
+      }
+      if (!d.moved && d.button === 0 && !d.pan) {
+        if (ui.tool !== 'select') { ui.mouse = Object.assign(local(e), { pane }); computeGhost(); commitPlace(); }
+        else if (!d.pid) selectPiece(null);
+      }
+      if (d.moved && d.mode === 'move') commit();
+    });
+    cv.addEventListener('pointerleave', () => { if (!ui.drag) { ui.mouse = null; ghost = null; ui.hover = null; setToolStatus(null, ''); requestRender(); } });
+    cv.addEventListener('wheel', e => {
+      e.preventDefault();
+      usePane(pane);
+      if (pane.id === 'persp' && !(sim.res && sim.playing)) sim.camBackup = null;
+      renderer.zoom(e.ctrlKey ? e.deltaY * 4 : e.deltaY);
+      if (renderer.ortho) pane.autoFit = false;
+      requestRender();
+    }, { passive: false });
+  }
+  Object.keys(panes).forEach(k => attachPane(panes[k]));
 
   // ---------- keyboard ----------
   document.addEventListener('keydown', e => {
@@ -607,7 +686,7 @@
   }
   function setPlaceH(v) {
     ui.placeH = clamp(Math.round(v), 0, C.maxPlacingHeight);
-    $('hNum').value = ui.placeH; $('hRange').value = ui.placeH;
+    $('hNum').value = ui.placeH; $('hRange').value = ui.placeH; $('hCols').textContent = '= ' + colsText(ui.placeH) + ' tall';
     computeGhost(); requestRender();
   }
 
@@ -620,9 +699,19 @@
 
   function styler(f) {
     const st = {};
-    if (f.ghost) { st.alpha = 0.55; st.stroke = '#2563eb'; st.dash = [4, 3]; st.lw = 1; return st; }
-    if (ana && ana.flagged.has(f.pid)) st.color = C.colors.flagged;
+    if (f.ghost) {                                   // the preview: red if it will not hold, amber if it needs another support, green outline if good
+      st.alpha = 0.6; st.lw = 2;
+      const s = ghost && ghost.status;
+      if (s === 'bad') { st.color = C.colors.flagged; st.stroke = '#8f1d1d'; }
+      else if (s === 'warn') { st.color = '#f59e0b'; st.stroke = '#b45309'; }
+      else if (s === 'ok') { st.stroke = '#16a34a'; }
+      else { st.stroke = '#2563eb'; st.dash = [4, 3]; st.lw = 1; }
+      return st;
+    }
+    const fl = ghost && ghost.flagHypo ? ghost.flagHypo : (ana && ana.flagged);
+    if (fl && fl.has(f.pid)) st.color = C.colors.flagged;
     else if (exIds.has(f.pid)) { st.color = EX_COLOR; st.stroke = 'rgba(255,255,255,.3)'; }
+    if (ghost && ghost.fixed && ghost.fixed.has(f.pid)) { st.stroke = '#16a34a'; st.lw = 2.4; }   // a red piece this would fix
     if (f.pid === ui.selected) { st.stroke = '#1d4ed8'; st.lw = 2; }
     else if (f.pid === ui.hover) { st.stroke = '#f97316'; st.lw = 1.6; }
     return st;
@@ -665,10 +754,87 @@
     const l3 = r.project([L * 0.2, 0, W - G + 0.9]); if (l3) { ctx.fillStyle = 'rgba(37,99,235,.85)'; ctx.fillText('1 in. guide', l3[0], l3[1]); }
   }
 
+  // the table and the floor (drawn only while the marble is rolling off)
+  function drawTable(ctx, r) {
+    const L = C.base.length, W = C.base.width, T = C.base.thickness, TW = P.TABLE.width, TD = P.TABLE.depth, TH = P.TABLE.height;
+    const x0 = L / 2 - TW / 2, x1 = L / 2 + TW / 2, z0 = W / 2 - TD / 2, z1 = W / 2 + TD / 2, fy = -TH;
+    const poly = (pts, fill, stroke) => {
+      const q = pts.map(p => r.project(p)); if (q.some(x => !x)) return;
+      ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]); for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1]); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+    };
+    poly([[x0 - 36, fy, z0 - 36], [x1 + 36, fy, z0 - 36], [x1 + 36, fy, z1 + 36], [x0 - 36, fy, z1 + 36]], '#bcc5d1', '#a3adbb');      // floor
+    [[x0 + 3, z0 + 3], [x1 - 3, z0 + 3], [x1 - 3, z1 - 3], [x0 + 3, z1 - 3]].forEach(([x, z]) => {                       // legs
+      const a = r.project([x, -T - 1.5, z]), b = r.project([x, fy, z]);
+      if (a && b) { ctx.strokeStyle = '#7a5a38'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+    });
+    poly([[x0, -T, z1], [x1, -T, z1], [x1, -T - 1.5, z1], [x0, -T - 1.5, z1]], '#a97e4c', '#7a5a38');
+    poly([[x1, -T, z0], [x1, -T, z1], [x1, -T - 1.5, z1], [x1, -T - 1.5, z0]], '#9a7243', '#7a5a38');
+    poly([[x0, -T, z0], [x1, -T, z0], [x1, -T, z1], [x0, -T, z1]], '#c89b64', '#9a7243');                                 // table top
+  }
+
+  // speech bubble that follows the marble after it rolls off the table
+  function drawBubble(ctx, r, text, anchor) {
+    ctx.save();
+    ctx.font = '600 13px Arial, sans-serif';
+    const maxW = Math.min(240, r.w - 24), words = text.split(' '), lines = []; let cur = '';
+    words.forEach(w => { const t = cur ? cur + ' ' + w : w; if (ctx.measureText(t).width > maxW - 20 && cur) { lines.push(cur); cur = w; } else cur = t; });
+    lines.push(cur);
+    const bw = Math.min(maxW, Math.max(...lines.map(l => ctx.measureText(l).width)) + 20), bh = lines.length * 17 + 16;
+    let bx = anchor[0] - bw / 2, by = anchor[1] - bh - 26, below = false;
+    bx = Math.max(8, Math.min(r.w - 8 - bw, bx));
+    if (by < 8) { by = anchor[1] + 22; below = true; }
+    const tx = Math.max(bx + 14, Math.min(bx + bw - 14, anchor[0]));
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 10); else ctx.rect(bx, by, bw, bh);
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    if (below) { ctx.moveTo(tx - 8, by); ctx.lineTo(anchor[0], anchor[1] + 8); ctx.lineTo(tx + 8, by); }
+    else { ctx.moveTo(tx - 8, by + bh); ctx.lineTo(anchor[0], anchor[1] - 8); ctx.lineTo(tx + 8, by + bh); }
+    ctx.closePath(); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(tx - 7, below ? by - 1 : by + bh - 1, 14, 3);     // hide the seam where the tail meets the box
+    ctx.fillStyle = '#111827'; ctx.textAlign = 'left';
+    lines.forEach((l, i) => ctx.fillText(l, bx + 10, by + 20 + i * 17));
+    ctx.restore();
+  }
+
+  // base, grid, and a ruler in inches and in columns for the front and side views
+  function drawBaseFlat(ctx, r) {
+    const L = C.base.length, W = C.base.width, T = C.base.thickness, G = C.base.guideInset, front = r.mode === 'front';
+    const span = front ? L : W;
+    const pt = (u, y) => r.project(front ? [u, y, 0] : [0, y, u]);
+    ctx.save(); ctx.lineWidth = 1; ctx.font = '10px Arial, sans-serif';
+    for (let u = 0; u <= span; u += 5) {
+      const a = pt(u, -T), b = pt(u, 80); if (!a || !b) continue;
+      ctx.strokeStyle = 'rgba(150,160,175,.22)'; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    for (let y = 5; y <= 80; y += 5) {
+      const a = pt(0, y); if (!a || a[1] < 8 || a[1] > r.h) continue;
+      ctx.strokeStyle = y % 10 === 0 ? 'rgba(120,130,150,.5)' : 'rgba(150,160,175,.25)';
+      ctx.beginPath(); ctx.moveTo(0, a[1]); ctx.lineTo(r.w, a[1]); ctx.stroke();
+      ctx.fillStyle = '#6b7280'; ctx.textAlign = 'left'; ctx.fillText(y + ' in', 4, a[1] - 3);
+      const n = y / 10;
+      ctx.fillStyle = '#1f3a5f'; ctx.textAlign = 'right';
+      ctx.fillText(y % 10 === 0 ? n + (n === 1 ? ' column' : ' columns') : (n < 1 ? '½' : Math.floor(n) + '½'), r.w - 4, a[1] - 3);
+    }
+    const p0 = pt(0, 0), p1 = pt(span, 0), p2 = pt(span, -T), p3 = pt(0, -T);
+    if (p0 && p1 && p2 && p3) {
+      ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.closePath();
+      ctx.fillStyle = '#c9d0db'; ctx.fill(); ctx.strokeStyle = '#8f99a8'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p0[1]); ctx.lineTo(r.w, p0[1]); ctx.strokeStyle = 'rgba(60,70,90,.55)'; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+    [G, span - G].forEach(u => {                      // the 1 inch guide line
+      const a = pt(u, 0), b = pt(u, 80); if (!a || !b) return;
+      ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = 'rgba(37,99,235,.45)'; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.restore();
+    });
+    ctx.restore();
+  }
+
   function drawRings(ctx, r) {
     const dragging = ui.drag && ui.drag.mode === 'move' && ui.selected && byId(ui.selected) && P.isTrack(byId(ui.selected).type);
     const frameTool = ['column', 'beam', 'diag', 'diagL', 'shelf'].indexOf(ui.tool) >= 0;
-    if (!P.isTrack(ui.tool) && !dragging && !frameTool) return;
+    if (!P.isTrack(ui.tool) && ui.tool !== 'hill' && !dragging && !frameTool) return;
     if (!frameTool) {
       const ex = dragging ? ui.drag.exclude : null;
       openEnds(ex).map(e => e.pos).concat(heads(ex).map(h => h.pos)).forEach(pos => {
@@ -695,8 +861,12 @@
 
   function drawOverlay(ctx, r) {
     if (ui.tool !== 'select') {
-      // placing-height frame (used for loose track)
-      if (P.isTrack(ui.tool)) {
+      // placing height: a frame in 3D, a line in the flat views (used for loose track)
+      if ((P.isTrack(ui.tool) || ui.tool === 'hill') && r.ortho && r.mode !== 'top') {
+        const a0 = r.project([0, ui.placeH, 0]);
+        if (a0) { ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = 'rgba(37,99,235,.55)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(0, a0[1]); ctx.lineTo(r.w, a0[1]); ctx.stroke(); ctx.fillStyle = 'rgba(37,99,235,.9)'; ctx.font = '11px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('placing height', r.w / 2, a0[1] - 4); ctx.restore(); }
+      }
+      if ((P.isTrack(ui.tool) || ui.tool === 'hill') && r.mode === 'persp') {
         const L = C.base.length, W = C.base.width, H = ui.placeH;
         const q = [[0, H, 0], [L, H, 0], [L, H, W], [0, H, W]].map(p => r.project(p));
         if (q.every(x => x)) {
@@ -738,7 +908,11 @@
       prev = q;
     }
     const mq = r.project(m.c);
-    if (prev && mq) { ctx.strokeStyle = 'rgba(80,80,80,.5)'; ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(mq[0], mq[1]); ctx.stroke(); }
+    if (prev && mq && !m.exit) { ctx.strokeStyle = 'rgba(80,80,80,.5)'; ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(mq[0], mq[1]); ctx.stroke(); }
+    if (r.mode === 'persp' && sim.res.exit && sim.t >= sim.res.total + sim.res.exit.bubbleAt) {
+      const q = r.project(m.c);
+      if (q) drawBubble(ctx, r, sim.res.exit.msg, q);
+    }
     if (sim.done && !sim.res.outcome.ok) {
       const q = r.project(f[f.length - 1].c);
       if (q) {
@@ -750,19 +924,47 @@
   }
 
   function render() {
-    let faces = ghost && ghost.piece ? faceCache.concat(P.pieceFaces(ghost.piece, ghost.res, { ghost: true, pid: 'ghost', alpha: 0.6 })) : faceCache;
+    let faces = faceCache;
+    if (ghost && ghost.piece) {
+      faces = faces.concat(P.pieceFaces(ghost.piece, ghost.res, { ghost: true, pid: 'ghost', alpha: 0.6 }));
+      if (ghost.run) ghost.run.slice(1).forEach((q, i) => { faces = faces.concat(P.pieceFaces(q, ghost.runRes[i + 1], { ghost: true, pid: 'ghost', alpha: 0.6 })); });
+    }
     if (sim.res) {
       const m = P.sim.at(sim.res, sim.t);
       faces = faces.concat([{ v: [m.c], sphere: true, r: C.marble.diameter / 2 * C.marble.visualScale, pid: null }]);
     }
-    renderer.draw(faces, styler, drawBase, drawOverlay);
+    const keep = curPane;
+    Object.keys(panes).forEach(k => {
+      if (layout.mode === 'single' && layout.single !== k) return;
+      const pn = panes[k], rr = pn.renderer;
+      if (!pn.canvas.clientWidth) return;
+      const showTable = rr.mode === 'persp' && sim.res && sim.res.exit && sim.t > sim.res.total;
+      rr.draw(faces, styler, rr.ortho && rr.mode !== 'top' ? drawBaseFlat : (showTable ? (ctx, r) => { drawTable(ctx, r); drawBase(ctx, r); } : drawBase), drawOverlay);
+    });
+    usePane(keep);
     if (sim.res) drawProfile();
   }
 
+  // ---------- views ----------
+  function maxDesignY() { let m = 0; faceCache.forEach(f => f.v.forEach(p => { if (p[1] > m) m = p[1]; })); return m; }
+  function fitPane(pane) { if (pane.renderer.ortho) pane.renderer.fit(C.base.length, C.base.width, Math.max(30, Math.ceil(maxDesignY() + 4))); }
+  function resizeAll() { Object.keys(panes).forEach(k => { const pn = panes[k]; pn.renderer.resize(); if (pn.renderer.ortho && pn.autoFit) fitPane(pn); }); }
+  function resetViews() { Object.keys(panes).forEach(k => { const pn = panes[k]; pn.autoFit = true; if (pn.renderer.ortho) fitPane(pn); else pn.renderer.resetView(); }); requestRender(); }
+  function setLayout(mode, single) {
+    layout.mode = mode; if (single) layout.single = single;
+    $('panes').classList.toggle('quad', mode === 'quad'); $('panes').classList.toggle('single', mode === 'single');
+    Object.keys(panes).forEach(k => panes[k].el.classList.toggle('show', layout.single === k));
+    $('layoutSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.l === (mode === 'quad' ? 'quad' : 'single') && (mode === 'quad' || layout.single === 'persp' || b.dataset.l !== 'single')));
+    Object.keys(panes).forEach(k => { panes[k].el.querySelector('.pexp').textContent = mode === 'quad' ? '⤢' : '⤡'; });
+    requestAnimationFrame(() => { resizeAll(); requestRender(); });
+  }
+
   // ---------- marble test ----------
+  function restoreCam() { if (sim.camBackup) { panes.persp.renderer.cam = sim.camBackup; sim.camBackup = null; } }
   function simReset() {
     cancelAnimationFrame(sim.raf);
-    sim.res = null; sim.playing = false; sim.done = false; sim.t = 0;
+    restoreCam();
+    sim.res = null; sim.playing = false; sim.done = false; sim.t = 0; sim.reached = false;
     updateSimUI();
   }
   function pickChain() {
@@ -774,9 +976,11 @@
   function dropMarble() {
     if (!ana.chains.length) { toast('Place some track first.'); return; }
     cancelAnimationFrame(sim.raf);
+    restoreCam();
+    sim.camBackup = JSON.parse(JSON.stringify(panes.persp.renderer.cam));   // so the view goes back after the run
     const chain = pickChain();
     sim.res = P.sim.run(chain, R, ui.simStart);
-    sim.t = 0; sim.playing = true; sim.done = false; sim.last = performance.now();
+    sim.t = 0; sim.playing = true; sim.done = false; sim.reached = false; sim.last = performance.now();
     updateSimUI();
     sim.raf = requestAnimationFrame(tick);
   }
@@ -785,10 +989,18 @@
     const dt = Math.min(0.1, (now - sim.last) / 1000); sim.last = now;
     if (sim.playing) {
       sim.t += dt * SPEEDS[sim.speed];
-      if (sim.t >= sim.res.total) { sim.t = sim.res.total; sim.playing = false; sim.done = true; updateSimUI(); }
-      if (sim.follow) {
-        const m = P.sim.at(sim.res, sim.t), tg = renderer.cam.target;
-        renderer.cam.target = [tg[0] + (m.c[0] - tg[0]) * 0.12, tg[1] + (m.c[1] - tg[1]) * 0.12, tg[2] + (m.c[2] - tg[2]) * 0.12];
+      const endT = sim.res.total + (sim.res.exit ? sim.res.exit.duration : 0);
+      if (!sim.reached && sim.t >= sim.res.total) { sim.reached = true; updateSimUI(); }
+      if (sim.t >= endT) { sim.t = endT; sim.playing = false; sim.done = true; updateSimUI(); }
+      if (sim.res.exit && sim.t > sim.res.total) {          // follow the marble off the table, whatever the Follow box says
+        const pc = panes.persp.renderer.cam, m = P.sim.at(sim.res, sim.t);
+        if (!sim.camBackup) sim.camBackup = JSON.parse(JSON.stringify(pc));
+        const tg = pc.target;
+        pc.target = [tg[0] + (m.c[0] - tg[0]) * 0.08, tg[1] + (m.c[1] - 6 - tg[1]) * 0.08, tg[2] + (m.c[2] - tg[2]) * 0.08];
+        pc.dist += (Math.max(pc.dist, sim.camBackup.dist * 1.5) - pc.dist) * 0.05;
+      } else if (sim.follow) {
+        const m = P.sim.at(sim.res, sim.t), tg = panes.persp.renderer.cam.target;
+        panes.persp.renderer.cam.target = [tg[0] + (m.c[0] - tg[0]) * 0.12, tg[1] + (m.c[1] - tg[1]) * 0.12, tg[2] + (m.c[2] - tg[2]) * 0.12];
       }
     }
     render();
@@ -813,7 +1025,7 @@
       if (ui.simStart) line('small', 'The marble will start where you set it.');
       return;
     }
-    if (!sim.done) { line('', sim.playing ? 'Rolling…' : 'Paused.'); return; }
+    if (!(sim.t >= sim.res.total - 1e-6)) { line('', sim.playing ? 'Rolling…' : 'Paused.'); return; }
     const o = sim.res.outcome;
     const big = line('big ' + (o.ok ? 'ok' : 'bad'), '<span>' + (o.ok ? '✓' : '✖') + '</span><span></span>');
     big.lastChild.textContent = o.title;
@@ -894,7 +1106,7 @@
     const t = $('order'); t.innerHTML = '';
     [['frame', 'Structural support / frame'], ['coaster', 'Roller coaster components']].forEach(([g, title]) => {
       const h = document.createElement('tr'); h.className = 'sub'; h.innerHTML = '<td colspan="2"></td>'; h.firstChild.textContent = title; t.appendChild(h);
-      P.PIECES.filter(m => m.group === g && m.id !== 'diagL').forEach(m => {
+      P.PIECES.filter(m => m.group === g && m.id !== 'diagL' && m.id !== 'hill').forEach(m => {
         const tr = document.createElement('tr'); tr.innerHTML = '<td></td><td class="n"></td>';
         tr.children[0].textContent = m.order;
         tr.children[1].textContent = m.id === 'diag' ? (ana.counts.diag || 0) : (ana.counts[m.id] || 0);
@@ -967,6 +1179,14 @@
         note.textContent = 'Drop = how many inches the track goes down across this piece. Negative goes up a hill.';
         box.appendChild(note);
       }
+    }
+    // how many columns it takes to reach this height
+    let hh = null;
+    if (p.type === 'column') hh = P.frameGeom(p).y1; else if (p.type === 'diag') hh = Math.max(p.y1, p.y2); else if (track && R[p.id]) hh = R[p.id].start.y; else hh = p.y;
+    if (hh != null && hh > 0.4) {
+      const n = document.createElement('div'); n.className = 'colnote';
+      n.textContent = (p.type === 'column' ? 'The top of this column is ' : 'This sits ') + Math.round(hh * 10) / 10 + ' in. up = ' + colsText(hh) + ' tall.';
+      box.appendChild(n);
     }
     btns.appendChild(button('Delete', () => { pushHistory(); removePiece(p.id); commit(); }, 'danger'));
     box.appendChild(btns);
@@ -1051,7 +1271,7 @@
     state.name = d.name; state.pieces = d.pieces; state.nextId = d.nextId;
     ui.selected = null; ui.pend = null; ui.exInfo = ex;
     $('name').value = state.name;
-    closeExamples(); setTool('select'); commit(); renderer.resetView(); requestRender();
+    closeExamples(); setTool('select'); commit(); resetViews();
     toast('Opened "' + ex.name + '". The example pieces are black. Change anything you like!');
   }
   function renderExTip() {
@@ -1083,8 +1303,9 @@
   $('hPlus').addEventListener('click', () => setPlaceH(ui.placeH + 1));
   $('hNum').addEventListener('change', e => setPlaceH(num(e.target.value, ui.placeH)));
   $('hRange').addEventListener('input', e => setPlaceH(num(e.target.value, ui.placeH)));
-  $('viewReset').addEventListener('click', () => { renderer.resetView(); requestRender(); });
-  $('viewTop').addEventListener('click', () => { renderer.topView(); requestRender(); });
+  $('viewReset').addEventListener('click', resetViews);
+  $('layoutSeg').querySelectorAll('button').forEach(b => b.addEventListener('click', () => setLayout(b.dataset.l === 'quad' ? 'quad' : 'single', 'persp')));
+  Object.keys(panes).forEach(k => panes[k].el.querySelector('.pexp').addEventListener('click', () => { if (layout.mode === 'quad') setLayout('single', k); else setLayout('quad'); }));
   $('btnDrop').addEventListener('click', dropMarble);
   $('btnPause').addEventListener('click', togglePause);
   $('chkFollow').addEventListener('change', e => { sim.follow = e.target.checked; });
@@ -1095,11 +1316,11 @@
   $('btnStart').addEventListener('click', () => {
     if (ui.simStart) { ui.simStart = null; ui.simArm = false; simReset(); requestRender(); return; }
     ui.simArm = !ui.simArm; updateSimUI();
-    canvas.style.cursor = ui.simArm ? 'crosshair' : (ui.tool === 'select' ? 'default' : 'crosshair');
+    setCursor(ui.simArm ? 'crosshair' : (ui.tool === 'select' ? 'default' : 'crosshair'));
     if (ui.simArm) toast('Click the track where the marble should start.');
   });
-  window.addEventListener('resize', () => { renderer.resize(); updatePanels(); requestRender(); });
-  if (window.ResizeObserver) new ResizeObserver(() => { renderer.resize(); requestRender(); }).observe(canvas);
+  window.addEventListener('resize', () => { resizeAll(); updatePanels(); requestRender(); });
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => { resizeAll(); requestRender(); }); Object.keys(panes).forEach(k => ro.observe(panes[k].canvas)); }
 
   // ---------- start ----------
   buildPalette();
@@ -1108,7 +1329,8 @@
   setPlaceH(24);
   setTool('select');
   commit();
+  setLayout('quad');
 
-  P.app = { state, ui, renderer, sim, get faces() { return faceCache; }, dropMarble, commit, setTool, setPlaceH, sanitize,
+  P.app = { state, ui, panes, layout, setLayout, resetViews, get renderer() { return renderer; }, sim, get faces() { return faceCache; }, dropMarble, commit, setTool, setPlaceH, sanitize,
             get R() { return R; }, get ana() { return ana; }, undo, removePiece, byId };
 })();

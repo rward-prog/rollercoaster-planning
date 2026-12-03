@@ -161,7 +161,7 @@
     const svgHtml = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + num(totalW) + ' ' + num(hPanel) + '" width="' + (totalW * s).toFixed(3) + 'in" height="' + (hPanel * s).toFixed(3) + 'in">' + svg + '</svg>';
 
     // ---- bottom row ----
-    const rowFor = (g) => P.PIECES.filter(m => m.group === g && m.id !== 'diagL');
+    const rowFor = (g) => P.PIECES.filter(m => m.group === g && m.id !== 'diagL' && m.id !== 'hill');
     const fr = rowFor('frame'), co = rowFor('coaster'), n = Math.max(fr.length, co.length);
     let table = '<table class="pt"><tr><th>Structural support / frame</th><th class="n"># needed</th><th>Roller coaster components</th><th class="n"># needed</th></tr>';
     for (let i = 0; i < n; i++) {

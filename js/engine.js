@@ -24,20 +24,33 @@
   }
 
   class Renderer {
-    constructor(canvas) {
+    // mode: 'persp' (3D, orbits) or an orthographic 'top', 'front', 'side' view (flat, no perspective)
+    constructor(canvas, mode) {
       this.cv = canvas; this.ctx = canvas.getContext('2d');
+      this.mode = mode || 'persp'; this.ortho = this.mode !== 'persp';
       this.fov = 40 * Math.PI / 180;
       this.items = [];
       this.resetView();
       this.resize();
+      if (this.ortho) this.fit(32, 20, 30);
     }
     resetView() {
+      if (this.ortho) { this.cam = { c: [16, 8, 10], scale: 10 }; if (this.w) this.fit(P.CONFIG.base.length, P.CONFIG.base.width, 30); return; }
       const b = P.CONFIG.base;
       this.cam = { theta: Math.PI / 2 - 0.6, phi: 0.42, dist: Math.max(60, b.length * 2.5), target: [b.length / 2, 11, b.width / 2] };
     }
     topView() {
       const b = P.CONFIG.base;
       this.cam = { theta: Math.PI / 2, phi: 1.5, dist: Math.max(75, b.length * 2.8), target: [b.length / 2, 8, b.width / 2] };
+    }
+    // fit the whole base (and a design up to height H) into this flat view
+    fit(L, W, H) {
+      if (!this.ortho) return;
+      const w = this.w, h = this.h;
+      if (this.mode === 'top') { this.cam = { c: [L / 2, 0, W / 2], scale: Math.min((w - 30) / (L + 8), (h - 30) / (W + 8)) }; }
+      else if (this.mode === 'front') { this.cam = { c: [L / 2, H / 2 - 1, W / 2], scale: Math.min((w - 90) / (L + 8), (h - 36) / (H + 3)) }; }
+      else { this.cam = { c: [L / 2, H / 2 - 1, W / 2], scale: Math.min((w - 90) / (W + 8), (h - 36) / (H + 3)) }; }
+      this.fitH = H;
     }
     resize() {
       const dpr = window.devicePixelRatio || 1, r = this.cv.getBoundingClientRect();
@@ -46,6 +59,13 @@
       this.focal = (this.h / 2) / Math.tan(this.fov / 2);
     }
     basis() {
+      if (this.ortho) {
+        const m = this.mode, c = this.cam.c;
+        const f = m === 'top' ? [0, -1, 0] : (m === 'front' ? [0, 0, -1] : [-1, 0, 0]);
+        const r = m === 'top' ? [1, 0, 0] : (m === 'front' ? [1, 0, 0] : [0, 0, -1]);
+        const u = m === 'top' ? [0, 0, -1] : [0, 1, 0];
+        return { eye: V.sub(c, V.scale(f, 500)), f, r, u };
+      }
       const c = this.cam, cp = Math.cos(c.phi), sp = Math.sin(c.phi);
       const eye = [c.target[0] + c.dist * cp * Math.cos(c.theta), c.target[1] + c.dist * sp, c.target[2] + c.dist * cp * Math.sin(c.theta)];
       const f = V.norm(V.sub(c.target, eye)), r = V.norm(V.cross(f, [0, 1, 0])), u = V.cross(r, f);
@@ -53,11 +73,19 @@
     }
     project(p) {
       const B = this.B, d = V.sub(p, B.eye), z = V.dot(d, B.f);
+      if (this.ortho) {
+        const o = V.sub(p, this.cam.c);
+        return [this.w / 2 + V.dot(o, B.r) * this.cam.scale, this.h / 2 - V.dot(o, B.u) * this.cam.scale, z];
+      }
       if (z < 0.5) return null;
       return [this.w / 2 + V.dot(d, B.r) / z * this.focal, this.h / 2 - V.dot(d, B.u) / z * this.focal, z];
     }
     ray(sx, sy) {
       const B = this.B;
+      if (this.ortho) {
+        const o = V.sub(V.add(V.add(this.cam.c, V.scale(B.r, (sx - this.w / 2) / this.cam.scale)), V.scale(B.u, -(sy - this.h / 2) / this.cam.scale)), V.scale(B.f, 500));
+        return { o, d: B.f };
+      }
       const d = V.norm(V.add(V.add(B.f, V.scale(B.r, (sx - this.w / 2) / this.focal)), V.scale(B.u, -(sy - this.h / 2) / this.focal)));
       return { o: B.eye, d };
     }
@@ -71,14 +99,18 @@
       return [r.o[0] + r.d[0] * t, y, r.o[2] + r.d[2] * t];
     }
     orbit(dx, dy) {
+      if (this.ortho) return;
       this.cam.theta -= dx * 0.006;
       this.cam.phi = Math.max(0.06, Math.min(1.5, this.cam.phi + dy * 0.006));
     }
     pan(dx, dy) {
-      const B = this.basis(), k = this.cam.dist / this.focal;
+      const B = this.basis();
+      if (this.ortho) { const k = 1 / this.cam.scale; this.cam.c = V.add(this.cam.c, V.add(V.scale(B.r, -dx * k), V.scale(B.u, dy * k))); return; }
+      const k = this.cam.dist / this.focal;
       this.cam.target = V.add(this.cam.target, V.add(V.scale(B.r, -dx * k), V.scale(B.u, dy * k)));
     }
     zoom(delta) {
+      if (this.ortho) { this.cam.scale = Math.max(3, Math.min(90, this.cam.scale * Math.exp(-delta * 0.0015))); return; }
       this.cam.dist = Math.max(14, Math.min(220, this.cam.dist * Math.exp(delta * 0.0015)));
     }
 
@@ -95,7 +127,7 @@
       for (const f of faces) {
         if (f.sphere) {
           const q = this.project(f.v[0]);
-          if (q) items.push({ f, pts: [q], d: q[2] - 0.8, rad: f.r / q[2] * this.focal });
+          if (q) items.push({ f, pts: [q], d: q[2] - 0.8, rad: this.ortho ? f.r * this.cam.scale : f.r / q[2] * this.focal });
           continue;
         }
         const pts = []; let d = 0, ok = true;

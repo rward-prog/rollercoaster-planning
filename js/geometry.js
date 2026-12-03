@@ -14,6 +14,7 @@
   };
   P.V = V;
 
+  P.TABLE = { width: 60, depth: 36, height: 30 };   // the table the base sits on (only drawn when the marble rolls off)
   const TRACK = ['straight', 'sharp', 'wide', 'loop', 'funnel', 'merge', 'switch'];
   P.TRACK_TYPES = TRACK;
   P.isTrack = t => TRACK.indexOf(t) >= 0;

@@ -59,6 +59,39 @@
     return total > 1 ? 'the ' + (ORD[n - 1] || ('#' + n)) + ' ' + label : 'the ' + label;
   }
 
+  // After a finished ride the marble keeps going: off the end of the track, across the base, off the table, down to the floor.
+  function buildExit(frames, chain, R) {
+    const M = C.marble, g = M.gravity, r = M.diameter / 2, L = C.base.length, W = C.base.width, T = C.base.thickness;
+    const last = frames[frames.length - 1], prev = frames[Math.max(0, frames.length - 4)];
+    const yaw = R[chain[chain.length - 1].id].end.yaw * Math.PI / 180, hx = Math.cos(yaw), hz = Math.sin(yaw);
+    const dxz = Math.hypot(last.c[0] - prev.c[0], last.c[2] - prev.c[2]), sl = dxz > 1e-6 ? (last.c[1] - prev.c[1]) / dxz : 0;
+    const sp = Math.max(30, Math.min(55, last.v * 0.5)), hs = sp / Math.sqrt(1 + sl * sl);   // leaves the track at a modest, funny speed
+    let p = last.c.slice(), v = [hx * hs, sl * hs, hz * hs];
+    const cx = L / 2, cz = W / 2, TW = P.TABLE.width, TD = P.TABLE.depth, tableTop = -T, floorY = -P.TABLE.height;
+    const inRect = (x, z, x0, x1, z0, z1) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
+    const out = [{ c: p.slice() }], dt = 1 / 240, rec = 1 / 60;
+    let t = 0, nextRec = rec, fellAt = null;
+    while (t < 5) {
+      v[1] -= g * dt; p = [p[0] + v[0] * dt, p[1] + v[1] * dt, p[2] + v[2] * dt];
+      let surf, kind;
+      if (inRect(p[0], p[2], 0, L, 0, W)) { surf = r; kind = 'base'; }
+      else if (inRect(p[0], p[2], cx - TW / 2, cx + TW / 2, cz - TD / 2, cz + TD / 2)) { surf = tableTop + r; kind = 'table'; }
+      else { surf = floorY + r; kind = 'floor'; }
+      if (p[1] <= surf) {
+        p[1] = surf;
+        if (v[1] < -6) { v[1] = -v[1] * (kind === 'floor' ? 0.5 : 0.4); if (kind === 'floor') { v[0] *= 0.7; v[2] *= 0.7; } } else v[1] = 0;
+        const hsp = Math.hypot(v[0], v[2]);
+        if (hsp > 0) { const k = Math.max(0, hsp - (kind === 'floor' ? 380 : 4) * dt) / hsp; v[0] *= k; v[2] *= k; }
+      }
+      if (fellAt === null && p[1] < tableTop - 2) fellAt = t;
+      t += dt;
+      if (t >= nextRec) { out.push({ c: p.slice() }); nextRec += rec; }
+      if (kind === 'floor' && p[1] <= surf + 1e-6 && Math.hypot(v[0], v[2]) < 2 && Math.abs(v[1]) < 2) break;
+    }
+    const list = P.LOST_MARBLE_MESSAGES || ['Uh oh! I rolled off the table. Go find me!'];
+    return { frames: out, dt: rec, duration: (out.length - 1) * rec, bubbleAt: fellAt === null ? (out.length - 1) * rec : fellAt, msg: list[Math.floor(Math.random() * list.length)] };
+  }
+
   // chain: array of track pieces in order. startSel: {pid, f} or null.
   P.sim.run = function (chain, R, startSel) {
     const M = C.marble, G = M.gravity, K = G * 2 / (1 + M.inertiaFactor);
@@ -155,12 +188,19 @@
       else outcome = { type: 'lift', ok: false, title: 'Left the track on ' + nm + '.', detail: 'The marble could not follow the track here.' };
     }
 
-    return { frames, total: t, vmax, outcome, headId: chain[0].id, startIndex: 0 };
+    const result = { frames, total: t, vmax, outcome, headId: chain[0].id, startIndex: 0 };
+    if (outcome.ok) result.exit = buildExit(frames, chain, R);
+    return result;
   };
 
   // marble position at time t
   P.sim.at = function (res, t) {
     const f = res.frames;
+    if (res.exit && t > res.total) {                 // rolling off the table
+      const e = res.exit, te = Math.min(t - res.total, e.duration), k = te / e.dt, i = Math.min(e.frames.length - 1, Math.floor(k)), j = Math.min(e.frames.length - 1, i + 1), u = k - i;
+      const a = e.frames[i].c, b = e.frames[j].c;
+      return { c: lerp3(a, b, u), gs: f[f.length - 1].gs, i: f.length - 1, exit: true, te };
+    }
     if (t <= 0) return { c: f[0].c, gs: f[0].gs, i: 0 };
     if (t >= res.total) { const L = f[f.length - 1]; return { c: L.c, gs: L.gs, i: f.length - 1 }; }
     let lo = 0, hi = f.length - 1;

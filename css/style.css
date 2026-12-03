@@ -14,8 +14,15 @@ input[type=number], input[type=text], .name { font: inherit; border: 1px solid #
 .layout { flex: 1; display: grid; grid-template-columns: 210px 1fr 310px; min-height: 0; }
 .left { background: #fff; border-right: 1px solid #d5dae2; padding: 10px; overflow-y: auto; }
 .right { background: #f6f7fa; border-left: 1px solid #d5dae2; padding: 10px; overflow-y: auto; }
-.center { position: relative; min-width: 0; min-height: 0; }
-#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.center { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.hudbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 8px; background: #fff; border-bottom: 1px solid #d5dae2; flex: none; }
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 5px; padding: 5px; }
+.panes.single { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.panes.single .pane:not(.show) { display: none; }
+.pane { position: relative; min-width: 0; min-height: 0; border: 1px solid #cfd5df; border-radius: 8px; overflow: hidden; background: #f3f5f9; }
+.pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.plabel { position: absolute; left: 8px; top: 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #1f3a5f; background: rgba(255,255,255,.8); padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+.pexp { position: absolute; right: 6px; top: 5px; padding: 0 7px; font-size: 14px; line-height: 20px; background: rgba(255,255,255,.85); }
 
 .selecttool { width: 100%; text-align: left; font-weight: 600; margin-bottom: 8px; }
 .grouptitle { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; margin: 12px 2px 5px; }
@@ -25,9 +32,8 @@ input[type=number], input[type=text], .name { font: inherit; border: 1px solid #
 .toolhint { margin-top: 10px; padding: 8px; background: #f3f6fb; border: 1px solid #dbe3f0; border-radius: 6px; color: #374151; line-height: 1.35; min-height: 60px; }
 
 .hud { position: absolute; background: rgba(255,255,255,.92); border: 1px solid #d5dae2; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; gap: 6px; }
-.hud-tl { top: 10px; left: 10px; }
-.hud-tr { top: 10px; right: 10px; }
-.hud-bl { bottom: 10px; left: 10px; right: 10px; font-size: 12px; color: #4b5563; justify-content: center; text-align: center; pointer-events: none; }
+.hud-tl, .hud-tr, .hud-sim { position: static; }
+.hud-bl { position: static; font-size: 11.5px; color: #4b5563; justify-content: center; text-align: center; border: none; border-top: 1px solid #d5dae2; border-radius: 0; background: #fff; flex: none; }
 .hudlabel { font-weight: 600; }
 .hudunit { color: #6b7280; }
 #hNum { width: 54px; }
@@ -71,7 +77,6 @@ input[type=number], input[type=text], .name { font: inherit; border: 1px solid #
 .profile { width: 100%; height: 170px; display: block; }
 .note { margin: 6px 0 0; color: #6b7280; font-size: 12px; }
 
-.hud-sim { top: 62px; left: 10px; }
 button.primary { background: #16a34a; border-color: #15803d; color: #fff; font-weight: 600; }
 button.primary:hover { background: #15803d; }
 .seg { display: inline-flex; }
@@ -130,3 +135,11 @@ button.primary:hover { background: #15803d; }
 .excard p { margin: 2px 0; line-height: 1.35; }
 .excard .tag { font-weight: 700; color: #1f3a5f; }
 .excard button.primary { margin-top: 8px; width: 100%; }
+
+.colnote { margin-top: 6px; padding: 5px 7px; background: #eef4ff; border: 1px solid #cddcf5; border-radius: 6px; color: #1f3a5f; }
+
+.toolstatus { margin-top: 8px; padding: 7px 8px; border-radius: 6px; border: 1px solid #d5dae2; background: #f6f7fa; line-height: 1.35; font-weight: 600; }
+.toolstatus[hidden] { display: none; }
+.toolstatus.ok { background: #e8f7ec; border-color: #a9dcb6; color: #166534; }
+.toolstatus.warn { background: #fff4de; border-color: #f0cd8a; color: #8a5a00; }
+.toolstatus.bad { background: #fdecec; border-color: #f2b8b8; color: #9b1c1c; }

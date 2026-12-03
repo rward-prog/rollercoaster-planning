@@ -25,31 +25,41 @@
     <button id="toolSelect" class="tool selecttool active">➤ Select / Move</button>
     <div id="palette"></div>
     <div id="toolHint" class="toolhint"></div>
+    <div id="toolStatus" class="toolstatus" hidden></div>
   </aside>
 
   <section class="center">
-    <canvas id="view"></canvas>
-    <div class="hud hud-tl">
-      <span class="hudlabel">Placing height</span>
-      <button id="hMinus" class="mini">−</button>
-      <input id="hNum" type="number" min="0" max="60" step="1" value="24">
-      <button id="hPlus" class="mini">+</button>
-      <span class="hudunit">in.</span>
-      <input id="hRange" type="range" min="0" max="60" step="1" value="24">
+    <div class="hudbar">
+      <div class="hud hud-tl">
+        <span class="hudlabel">Placing height</span>
+        <button id="hMinus" class="mini">−</button>
+        <input id="hNum" type="number" min="0" max="60" step="1" value="24">
+        <button id="hPlus" class="mini">+</button>
+        <span class="hudunit">in.</span>
+        <input id="hRange" type="range" min="0" max="60" step="1" value="24">
+        <span class="hudunit" id="hCols"></span>
+      </div>
+      <div class="hud hud-sim" id="simHud">
+        <button id="btnDrop" class="primary">▶ Drop marble</button>
+        <button id="btnPause" disabled>⏸ Pause</button>
+        <span class="hudlabel">Speed</span>
+        <span class="seg" id="speedSeg"><button data-s="0">¼×</button><button data-s="1" class="on">½×</button><button data-s="2">1×</button></span>
+        <label class="chk"><input type="checkbox" id="chkFollow" checked> Follow</label>
+        <button id="btnStart">Set start</button>
+      </div>
+      <div class="hud hud-tr">
+        <span class="hudlabel">View</span>
+        <span class="seg" id="layoutSeg"><button data-l="quad" class="on">4 views</button><button data-l="single">3D only</button></span>
+        <button id="viewReset" class="mini wide">Reset views</button>
+      </div>
     </div>
-    <div class="hud hud-sim" id="simHud">
-      <button id="btnDrop" class="primary">▶ Drop marble</button>
-      <button id="btnPause" disabled>⏸ Pause</button>
-      <span class="hudlabel">Speed</span>
-      <span class="seg" id="speedSeg"><button data-s="0">¼×</button><button data-s="1" class="on">½×</button><button data-s="2">1×</button></span>
-      <label class="chk"><input type="checkbox" id="chkFollow" checked> Follow</label>
-      <button id="btnStart">Set start</button>
+    <div id="panes" class="panes quad">
+      <div class="pane" data-view="top"><canvas></canvas><div class="plabel">TOP</div><button class="pexp" title="Make this view fill the screen">⤢</button></div>
+      <div class="pane show" data-view="persp"><canvas></canvas><div class="plabel">3D</div><button class="pexp" title="Make this view fill the screen">⤢</button></div>
+      <div class="pane" data-view="front"><canvas></canvas><div class="plabel">FRONT</div><button class="pexp" title="Make this view fill the screen">⤢</button></div>
+      <div class="pane" data-view="side"><canvas></canvas><div class="plabel">SIDE (right)</div><button class="pexp" title="Make this view fill the screen">⤢</button></div>
     </div>
-    <div class="hud hud-tr">
-      <button id="viewReset" class="mini wide">Reset view</button>
-      <button id="viewTop" class="mini wide">Top-down</button>
-    </div>
-    <div class="hud hud-bl" id="hudHelp">Drag = rotate · Shift-drag = move view · Scroll or pinch = zoom · R = turn · F = flip · + / − = curve turn · Delete = remove · Up/Down = placing height (loose track)</div>
+    <div class="hud hud-bl" id="hudHelp">3D: drag = rotate · Flat views: drag empty space = move the view · Shift-drag = move view · Scroll or pinch = zoom · R = turn · F = flip · + / − = curve turn · Delete = remove · Up/Down = placing height</div>
     <div id="toast" class="toast" hidden></div>
   </section>
 

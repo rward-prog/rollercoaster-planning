@@ -35,6 +35,7 @@ PCP.CONFIG = {
     columnOverlap: 1,        // a column stacked on another slides 1 in. over it
     columnMin: 3,            // shortest a trimmed column can be
     beamLength: 8.4, beamSize: 0.6,
+    hillUp: -1.5, hillDown: 3.5,   // the one-click camel back hill: an uphill straight, then a downhill straight
     diagShort: 4.2, diagLong: 6.3,
     shelfMax: 3.15, shelfDefault: 3.15, shelfWidth: 0.9   // shelf sticks out up to 8 cm; can be cut shorter
   },
@@ -75,8 +76,32 @@ PCP.PIECES = [
   { id: 'straight', group: 'coaster', label: 'Straight Track',      order: 'Straight Track',                 hint: 'Click the base, a shelf, a column, or a beam to start. Bring it near a green ring and it snaps on. R turns it.', drop: 1 },
   { id: 'sharp',    group: 'coaster', label: 'Sharp Curve',         order: 'Sharp Curve',                    hint: 'A tight curve. + and - change how far it turns (30 to 180 degrees). F flips the direction.', drop: 1 },
   { id: 'wide',     group: 'coaster', label: 'Wide Curve',          order: 'Wide Curve',                     hint: 'A wide curve. + and - change how far it turns (30 to 180 degrees). F flips the direction.', drop: 1 },
+  { id: 'hill',     group: 'coaster', label: 'Camel Back Hill',     order: 'Straight Track',                 hint: 'One click adds an uphill track and a downhill track (two straight tracks you can change). Put it after a drop so the top of the hump is lower than the start.' },
   { id: 'funnel',   group: 'coaster', label: 'Funnel',              order: 'Funnel',                         hint: 'The marble spirals down the dish and leaves through the hole. F flips the spin.', drop: 0 },
   { id: 'loop',     group: 'coaster', label: 'Loop',                order: 'Loop',                           hint: 'A vertical loop. The entry and exit sit side by side. F flips the side it exits on.', drop: 0 },
   { id: 'merge',    group: 'coaster', label: 'Merge (optional)',    order: 'Merge (optional)',               hint: 'Two tracks join into one.', drop: 1 },
   { id: 'switch',   group: 'coaster', label: 'Switch (optional)',   order: 'Switch (optional)',              hint: 'One track splits into two.', drop: 1 }
+];
+
+// What the marble says when it rolls off the table after a good run (one is picked at random).
+// Edit, add, or remove lines freely.
+PCP.LOST_MARBLE_MESSAGES = [
+  "Uh oh! I rolled off the table. Go find me!",
+  "Whoops! Mr. Ward will be mad if we lose me. Find me fast!",
+  "Great ride! Terrible landing. Come find me!",
+  "Marble down! Marble down! Grab me before Mr. Ward sees!",
+  "I think I rolled under a desk. Good luck!",
+  "Lost marble alert! Everybody check the floor!",
+  "Mr. Ward counts these marbles. Please find me.",
+  "I escaped! Now go catch me.",
+  "Plot twist: I'm on the floor.",
+  "Gravity got me. Now you go get me!",
+  "Search party needed! I rolled away!",
+  "If you lose me, Mr. Ward will not be happy. Just saying.",
+  "Ouch! That was a long way down. Find me please!",
+  "Physics says I keep rolling. Physics is not helping you find me.",
+  "Don't tell Mr. Ward I'm missing. Just find me!",
+  "I rolled right off the table. This is awkward.",
+  "Shhh... if Mr. Ward asks, I was never lost.",
+  "Where am I? Somewhere on the floor. Hurry!"
 ];
