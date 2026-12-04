@@ -32,7 +32,7 @@ input[type=number], input[type=text], .name { font: inherit; border: 1px solid #
 .toolhint { margin-top: 10px; padding: 8px; background: #f3f6fb; border: 1px solid #dbe3f0; border-radius: 6px; color: #374151; line-height: 1.35; min-height: 60px; }
 
 .hud { position: absolute; background: rgba(255,255,255,.92); border: 1px solid #d5dae2; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; gap: 6px; }
-.hud-tl, .hud-tr, .hud-sim { position: static; }
+.hud-tl, .hud-tr, .hud-sim, .hud-lift { position: static; }
 .hud-bl { position: static; font-size: 11.5px; color: #4b5563; justify-content: center; text-align: center; border: none; border-top: 1px solid #d5dae2; border-radius: 0; background: #fff; flex: none; }
 .hudlabel { font-weight: 600; }
 .hudunit { color: #6b7280; }
@@ -143,3 +143,6 @@ button.primary:hover { background: #15803d; }
 .toolstatus.ok { background: #e8f7ec; border-color: #a9dcb6; color: #166534; }
 .toolstatus.warn { background: #fff4de; border-color: #f0cd8a; color: #8a5a00; }
 .toolstatus.bad { background: #fdecec; border-color: #f2b8b8; color: #9b1c1c; }
+
+.bracebtn { margin-top: 8px; width: 100%; background: #eef4ff; border-color: #9db8e8; font-weight: 600; }
+.bracebtn:hover { background: #dfeafd; }

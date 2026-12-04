@@ -1085,6 +1085,10 @@
       });
       box.appendChild(ul);
     }
+    if (n) {
+      const bb = document.createElement('button'); bb.className = 'bracebtn'; bb.textContent = '🔧 Add braces automatically';
+      bb.title = 'Adds beams and supports for the red pieces'; bb.addEventListener('click', autoBrace); box.appendChild(bb);
+    }
     if (ana.tips && ana.tips.length) {
       const ul = document.createElement('ul'); ul.className = 'tips';
       ana.tips.forEach(t => {
@@ -1240,6 +1244,173 @@
     }
   }
 
+
+  // ---------- lift or lower the whole coaster ----------
+  const COL = S.columnLength - S.columnFoot;     // one column = 10 in. of height
+
+  // stacks of column pieces, bottom to top
+  function columnStacks() {
+    const cols = state.pieces.filter(p => p.type === 'column'), seen = new Set(), stacks = [];
+    cols.filter(c => P.columnOnBase(c)).forEach(base => {
+      const st = [base]; seen.add(base.id); let cur = base;
+      for (let g = 0; g < 30; g++) {
+        const gc = P.frameGeom(cur);
+        const up = cols.find(o => !seen.has(o.id) && Math.hypot(o.x - cur.x, o.z - cur.z) < 0.7 && Math.abs((o.y || 0) - (gc.y1 - S.columnOverlap)) < 0.6);
+        if (!up) break; st.push(up); seen.add(up.id); cur = up;
+      }
+      stacks.push(st);
+    });
+    return { stacks, loose: cols.filter(c => !seen.has(c.id)) };
+  }
+
+  function shiftCoaster(dy) {
+    if (!state.pieces.length) { toast('Nothing to lift yet.'); return; }
+    const { stacks, loose } = columnStacks();
+    const diagFloor = p => Math.min(p.y1, p.y2) <= 0.8;           // diagonals that reach the floor stay put
+    if (dy < 0) {                                                 // check that lowering is possible
+      let minY = Infinity;
+      Object.keys(R).forEach(id => R[id].main.forEach(s => { minY = Math.min(minY, s.p[1]); }));
+      state.pieces.forEach(p => {
+        if (p.type === 'shelf') minY = Math.min(minY, p.y);
+        else if (p.type === 'beam') minY = Math.min(minY, p.y - 0.5);
+        else if (p.type === 'diag' && !diagFloor(p)) minY = Math.min(minY, p.y1, p.y2);
+      });
+      if (isFinite(minY) && minY + dy < -0.01) { toast("Can't lower: part of the coaster is only " + (Math.round(minY * 10) / 10) + ' in. above the floor.'); return; }
+      for (const st of stacks) {                                  // every column must stay at least the shortest length
+        let need = -dy, n = st.length, top = st[n - 1].len;
+        while (need > 1e-9) {
+          if (n > 1) {
+            const gain = top - S.columnOverlap;
+            if (need >= gain - 1e-9) { need -= gain; n--; top = st[n - 1].len; continue; }
+          }
+          if (top - need < S.columnMin - 1e-9) { toast("Can't lower: a column would be shorter than " + S.columnMin + ' in.'); return; }
+          need = 0;
+        }
+      }
+    }
+    pushHistory();
+    stacks.forEach(st => {
+      if (dy > 0) {
+        const t = st[st.length - 1], gt = P.frameGeom(t), ext = Math.min(S.columnLength - t.len, dy);
+        t.len += ext;
+        let need = dy - ext, prevTop = gt.y1 + ext;
+        while (need > 1e-9) {
+          const y0 = prevTop - S.columnOverlap, len = Math.min(S.columnLength, need + S.columnOverlap);
+          const np = { type: 'column', x: t.x, z: t.z, y: y0, len }; if (st[0].ex) np.ex = true;
+          addPiece(np); prevTop = y0 + len; need -= (len - S.columnOverlap);
+        }
+      } else {
+        let need = -dy;
+        while (need > 1e-9) {
+          const t = st[st.length - 1];
+          if (st.length > 1 && need >= t.len - S.columnOverlap - 1e-9) { need -= t.len - S.columnOverlap; removePiece(t.id); st.pop(); continue; }
+          t.len -= need; need = 0;
+        }
+      }
+    });
+    loose.forEach(c => { c.y = Math.max(0, (c.y || 0) + dy); });
+    state.pieces.forEach(p => {
+      if (P.isTrack(p.type)) { if (!p.prev || !byId(p.prev)) p.y = (p.y || 0) + dy; }
+      else if (p.type === 'shelf' || p.type === 'beam') p.y = Math.max(0, p.y + dy);
+      else if (p.type === 'diag' && !diagFloor(p)) { p.y1 = Math.max(0, p.y1 + dy); p.y2 = Math.max(0, p.y2 + dy); }
+    });
+    commit();
+    const cols = Math.abs(dy) / COL, word = cols === 1 ? 'column' : 'columns', n = new Set(ana.issues.map(i => i.id)).size;
+    toast((dy > 0 ? 'Lifted' : 'Lowered') + ' the whole coaster ' + (cols % 1 ? cols.toFixed(1).replace('.0', '') : cols) + ' ' + word + '.' + (n ? ' ' + n + ' piece' + (n === 1 ? '' : 's') + ' need support. Use "Add braces automatically" in the Stability box.' : ' Still stable.'));
+  }
+
+  // ---------- add braces automatically ----------
+  function buildStackPieces(x, z, H) {
+    const out = [];
+    if (H <= COL) out.push({ type: 'column', x, z, y: 0, len: Math.max(S.columnMin, H + S.columnFoot) });
+    else {
+      out.push({ type: 'column', x, z, y: 0, len: S.columnLength });
+      let top = COL;
+      while (top < H - 1e-6) { const y0 = top - S.columnOverlap, len = Math.min(S.columnLength, Math.max(S.columnMin, H - y0)); out.push({ type: 'column', x, z, y: y0, len }); top = y0 + len; }
+    }
+    return out;
+  }
+  const dirs8 = [...Array(8)].map((_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
+  function trackPoints() { const pts = []; Object.keys(R).forEach(id => R[id].main.forEach(s => pts.push(s.p))); return pts; }
+  function columnSpot(qx, qz, away, minTrack) {
+    // a place for a new column about 2 in. from (qx,qz), inside the base, clear of track and other columns
+    const L = C.base.length, W = C.base.width, m = colEdge + 0.1, pts = trackPoints();
+    const cols = state.pieces.filter(p => p.type === 'column');
+    let best = null;
+    dirs8.forEach((d, i) => {
+      const cx = qx - d[0] * away, cz = qz - d[1] * away;
+      if (cx < m || cx > L - m || cz < m || cz > W - m) return;
+      if (cols.some(c => Math.hypot(c.x - cx, c.z - cz) < 2.4)) return;
+      const td = Math.min(...pts.map(p => Math.hypot(p[0] - cx, p[2] - cz)));
+      if (td < minTrack) return;
+      const score = -td;
+      if (!best || score < best.score) best = { i, cx, cz, score };
+    });
+    return best;
+  }
+  function addFloorDiag(x, z, H, awayFrom) {
+    const L = C.base.length, W = C.base.width, pts = trackPoints(), tall = H > 18, reach = tall ? 2.0 : 2.4;
+    let best = null;
+    dirs8.forEach(d => {
+      const fx = x + d[0] * reach, fz = z + d[1] * reach;
+      if (fx < 0.5 || fx > L - 0.5 || fz < 0.5 || fz > W - 0.5) return;
+      const sc = Math.min(...pts.map(p => Math.hypot(p[0] - fx, p[2] - fz)));
+      if (!best || sc > best.sc) best = { fx, fz, sc };
+    });
+    if (best) addPiece({ type: 'diag', long: tall, x1: x, y1: tall ? 5.5 : 3, z1: z, x2: best.fx, y2: 0, z2: best.fz });
+  }
+  function addSupportFor(tp) {
+    const r = R[tp.id]; if (!r) return false;
+    for (const f of [0.5, 0.3, 0.7, 0.15, 0.85, 0, 1]) {
+      const s = f * r.length; let i = 1; while (i < r.main.length - 1 && r.main[i].s < s) i++;
+      const a0 = r.main[i - 1], b0 = r.main[i], u = Math.max(0, Math.min(1, (s - a0.s) / Math.max(1e-9, b0.s - a0.s)));
+      const q = [0, 1, 2].map(k => a0.p[k] + (b0.p[k] - a0.p[k]) * u);
+      if (q[1] <= 0.9) continue;
+      const ysh = Math.max(1, Math.round(q[1])), spot = columnSpot(q[0], q[2], 2.0, 1.5);
+      if (!spot) continue;
+      const H = ysh <= COL ? COL : ysh;
+      buildStackPieces(spot.cx, spot.cz, H).forEach(addPiece);
+      addPiece({ type: 'shelf', x: spot.cx, z: spot.cz, y: ysh, rot: spot.i, len: S.shelfDefault });
+      addFloorDiag(spot.cx, spot.cz, H);
+      return true;
+    }
+    return false;
+  }
+  function addBeamFor(topPiece) {
+    const g = P.frameGeom(topPiece), others = state.pieces.filter(p => p.type === 'column' && Math.hypot(p.x - topPiece.x, p.z - topPiece.z) > 1.6 && Math.hypot(p.x - topPiece.x, p.z - topPiece.z) <= 8.2);
+    let partner = null;
+    others.forEach(o => { const go = P.frameGeom(o), d = Math.hypot(o.x - topPiece.x, o.z - topPiece.z); if (go.y1 >= 3 && (!partner || d < partner.d)) partner = { o, go, d }; });
+    if (!partner) {                               // no neighbor close enough: stand a new column nearby
+      const spot = columnSpot(topPiece.x, topPiece.z, 4.5, 1.5);
+      if (!spot) return false;
+      buildStackPieces(spot.cx, spot.cz, g.y1).forEach(addPiece);
+      partner = { o: { x: spot.cx, z: spot.cz }, go: { y0: 0, y1: g.y1 }, d: 4.5 };
+    }
+    const y = Math.max(1, Math.min(g.y1, partner.go.y1) - 1);
+    addPiece({ type: 'beam', x1: topPiece.x, z1: topPiece.z, x2: partner.o.x, z2: partner.o.z, y });
+    return true;
+  }
+  function autoBrace() {
+    if (!ana.issues.length) { toast('Nothing needs support right now.'); return; }
+    pushHistory();
+    let beams = 0, supports = 0;
+    for (let pass = 0; pass < 5; pass++) {
+      rebuild();
+      let changed = false;
+      ana.issues.filter(i => /Tall stack/.test(i.msg)).forEach(i => { const p = byId(i.id); if (p && addBeamFor(p)) { beams++; changed = true; } });
+      if (changed) rebuild();
+      const seen = new Set();
+      ana.issues.filter(i => byId(i.id) && P.isTrack(byId(i.id).type) && /floating|Needs another support/.test(i.msg)).forEach(i => {
+        if (seen.has(i.id)) return; seen.add(i.id);
+        const p = byId(i.id); if (p && addSupportFor(p)) { supports++; changed = true; rebuild(); }
+      });
+      if (!changed) break;
+    }
+    commit();
+    const left = new Set(ana.issues.map(i => i.id)).size;
+    toast('Added ' + beams + ' beam' + (beams === 1 ? '' : 's') + ' and ' + supports + ' support' + (supports === 1 ? '' : 's') + '.' + (left ? ' ' + left + ' piece' + (left === 1 ? '' : 's') + ' still need help. Fix those by hand.' : ' Everything is stable now.'));
+  }
+
   // ---------- examples ----------
   function drawThumb(cv, ex) {
     const rr = new P.Renderer(cv);
@@ -1286,6 +1457,10 @@
   }
 
   // ---------- top bar & HUD wiring ----------
+  $('liftUp1').addEventListener('click', () => shiftCoaster(COL));
+  $('liftUpHalf').addEventListener('click', () => shiftCoaster(COL / 2));
+  $('liftDownHalf').addEventListener('click', () => shiftCoaster(-COL / 2));
+  $('liftDown1').addEventListener('click', () => shiftCoaster(-COL));
   $('btnExamples').addEventListener('click', openExamples);
   $('exClose').addEventListener('click', closeExamples);
   $('exModal').addEventListener('click', e => { if (e.target === $('exModal')) closeExamples(); });
@@ -1331,6 +1506,6 @@
   commit();
   setLayout('quad');
 
-  P.app = { state, ui, panes, layout, setLayout, resetViews, get renderer() { return renderer; }, sim, get faces() { return faceCache; }, dropMarble, commit, setTool, setPlaceH, sanitize,
+  P.app = { state, ui, panes, shiftCoaster, autoBrace, layout, setLayout, resetViews, get renderer() { return renderer; }, sim, get faces() { return faceCache; }, dropMarble, commit, setTool, setPlaceH, sanitize,
             get R() { return R; }, get ana() { return ana; }, undo, removePiece, byId };
 })();
